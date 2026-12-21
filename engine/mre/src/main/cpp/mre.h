@@ -6,16 +6,17 @@ namespace mre {
 class Engine {
 public:
     static constexpr int kFrameSize = 32;
-    enum Kind { Navigation = 0, Slider = 1 };
+    enum Kind { Navigation = 0, Slider = 1, Switch = 2 };
     enum Phase { Release = 0, Drag = 1, Tap = 2, Cancel = 3 };
     enum LayerId { Rail, Fill, Lens, Foreground, LayerCount };
 
     Engine() noexcept { reset(0, 0.f); }
-    // Seed the first frame. A navigation instance uses tab, a slider uses value.
+    // Seed the first frame. Navigation uses tab, Slider and Switch use value.
     void reset(int tab, float value) noexcept;
 
     // Input coordinates are logical (before layout-direction mirroring).
     // Navigation targets are 0..2, continuous during Drag. Slider targets are 0..1.
+    // Switch targets are continuous 0..1 during Drag and binary otherwise.
     // Pass Tap for one frame, then Release. Cancel supplies the previous selection.
     // true requests another frame. Always present the last frame before sleeping.
     //
@@ -24,8 +25,8 @@ public:
     // [4..8]   width/height scales, inward depth, refraction, dispersion
     // [9..10]  layer count and dirty bit mask (1 << LayerId)
     // [11..30] four ordered records { id, centerX, centerY, width, height }.
-    //           Coordinates relative to the rail or slider travel area.
-    //           Slider Lens and Foreground sizes multiply the nominal thumb size.
+    //           Coordinates relative to the rail or thumb travel area.
+    //           Slider and Switch Lens and Foreground sizes multiply the nominal thumb size.
     //           The Fill record is empty for navigation. Keep all four slots stable.
     // [31]     signed directional deformation, -1..1. Briefly trails [3]
     //          during a reversal. Dispersion still follows current travel.

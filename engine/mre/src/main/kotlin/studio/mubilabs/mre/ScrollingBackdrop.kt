@@ -34,7 +34,7 @@ internal class Crop(source: Bitmap, size: IntSize, zoom: Float) {
 }
 
 /**
- * Pan a bitmap behind stationary [MreNavigation] and [MreSlider] controls.
+ * Pan a bitmap behind stationary [MreNavigation], [MreSlider] and [MreSwitch] controls.
  * The gesture is nested in the host scroll and releases unconsumed deltas
  * at both boundaries. Supply a 0..1 sweep to drive repeatable measurements.
  */

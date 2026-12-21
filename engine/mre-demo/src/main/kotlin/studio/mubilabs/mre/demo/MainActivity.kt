@@ -7,7 +7,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -28,6 +27,7 @@ import studio.mubilabs.mre.LocalMreOptics
 import studio.mubilabs.mre.MreOptics
 import studio.mubilabs.mre.MreNavigation
 import studio.mubilabs.mre.MreSlider
+import studio.mubilabs.mre.MreSwitch
 import studio.mubilabs.mre.MreRenderer
 import kotlin.math.roundToInt
 
@@ -75,6 +75,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
     var preferGpu by rememberSaveable { mutableStateOf(true) }
     var navBackend by remember { mutableStateOf(MreRenderer.Starting) }
     var sliderBackend by remember { mutableStateOf(MreRenderer.Starting) }
+    var switchBackend by remember { mutableStateOf(MreRenderer.Starting) }
     var grid by rememberSaveable { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var mode by remember { mutableIntStateOf(0) }
@@ -146,9 +147,9 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(accent,CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Label("PHASE 05",accent,11,FontWeight.Bold,spacing=1.6f)
+                    Label("PHASE 06",accent,11,FontWeight.Bold,spacing=1.6f)
                 }
-                Label("Live glass",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
+                Label("Glass in motion",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
                 Spacer(Modifier.height(14.dp))
             }
             if (!running) {
@@ -174,16 +175,12 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         Modifier.fillMaxWidth().clip(radius).border(1.dp, outline.copy(.43f), radius),
                         waveCrop(intensity)) {
                         Column {
-                            Row(Modifier.fillMaxWidth().padding(start=18.dp,end=12.dp,top=7.dp),
+                            Row(Modifier.fillMaxWidth().padding(start=18.dp,end=4.dp,top=4.dp),
                                 verticalAlignment=Alignment.CenterVertically) {
                                 Label("Navigation",ink,18,FontWeight.SemiBold,Modifier.weight(1f),-.45f)
-                                Box(Modifier.heightIn(min=44.dp).clip(CircleShape)
-                                    .clickable(enabled=!running,role=Role.Button) { grid = !grid },
-                                    contentAlignment=Alignment.Center) {
-                                    Label(if(grid) "Show waves" else "Show grid",accent,13,FontWeight.SemiBold,
-                                        Modifier.background(surface.copy(.93f),CircleShape)
-                                            .padding(horizontal=14.dp,vertical=7.dp))
-                                }
+                                StageSwitch(trial?.checked ?: grid, { grid = it },
+                                    if (running) "Switch" else "Grid", dark, reduced, vulkan,
+                                    !running, counters, { switchBackend=it })
                             }
                             Spacer(Modifier.height(5.dp))
                             MreNavigation(tabs,selected,{ if (!running) userTab=it }, Modifier.padding(horizontal=12.dp),
@@ -212,10 +209,10 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                     }
                 } else {
                     val bitmap = chosen ?: remember(dark) { journal(dark) }
-                    LiveStage(bitmap, mode==1, dark, reduced, playing, { playing=it },
+                    LiveStage(bitmap, mode==1, dark, reduced, trial?.checked ?: playing, { playing=it },
                         selected,intensity,vulkan,running,counters,
                         { if (!running) userTab=it },{ if (!running) userIntensity=it },
-                        { navBackend=it },{ sliderBackend=it })
+                        { navBackend=it },{ sliderBackend=it },{ switchBackend=it })
                 }
             }
             if (!running) {
@@ -224,45 +221,36 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
             }
             if (!running) {
-                Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)) {
-                    Row(Modifier.fillMaxWidth().toggleable(value=reduced,role=Role.Switch,onValueChange={reduced=it; if (it) playing=false})
-                        .padding(horizontal=20.dp).heightIn(min=58.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Symbol("motion",accent,Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Label("Reduce motion",ink,15,FontWeight.Medium,Modifier.weight(1f))
-                        Box(Modifier.size(47.dp,28.dp).background(if (reduced) blue else
-                            if (dark) Color(0xFF475673) else Color(0xFFD2DAE6),CircleShape).padding(3.dp),
-                            contentAlignment=if(reduced) Alignment.CenterEnd else Alignment.CenterStart) {
-                            Box(Modifier.size(22.dp).background(Color.White,CircleShape))
+                // These two controls configure the renderer. Keep them on Canvas so
+                // changing the backend never tears down the switch under the finger.
+                CompositionLocalProvider(LocalMreOptics provides tuning) {
+                    Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)
+                        .padding(start=18.dp,end=6.dp,top=4.dp,bottom=14.dp)) {
+                        MreSwitch(reduced, { reduced=it; if (it) playing=false }, "Reduce motion",
+                            Modifier.fillMaxWidth(), dark=dark, reducedMotion=reduced,
+                            preferVulkan=false) {
+                            Label(it,ink,15,FontWeight.Medium)
                         }
-                    }
-                }
-            }
-            if (!running) {
-                Spacer(Modifier.height(12.dp))
-                Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)
-                    .padding(bottom=16.dp)) {
-                    Row(Modifier.fillMaxWidth().toggleable(value=vulkan,role=Role.Switch,onValueChange={preferGpu=it})
-                        .heightIn(min=58.dp).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Label("Vulkan rendering",ink,16,FontWeight.SemiBold,Modifier.weight(1f))
-                        Box(Modifier.size(47.dp,28.dp).background(if (vulkan) blue else
-                            if (dark) Color(0xFF475673) else Color(0xFFD2DAE6),CircleShape).padding(3.dp),
-                            contentAlignment=if(vulkan) Alignment.CenterEnd else Alignment.CenterStart) {
-                            Box(Modifier.size(22.dp).background(Color.White,CircleShape))
+                        Box(Modifier.padding(end=12.dp).fillMaxWidth().height(1.dp).background(outline))
+                        MreSwitch(vulkan, { preferGpu=it }, "Vulkan rendering",
+                            Modifier.fillMaxWidth(), dark=dark, reducedMotion=reduced,
+                            preferVulkan=false) {
+                            Label(it,ink,15,FontWeight.Medium)
                         }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Backend("Navbar",navBackend,muted,accent,Modifier.weight(1f))
-                        Backend("Slider",sliderBackend,muted,accent,Modifier.weight(1f))
-                    }
-                    if (vulkan && (navBackend == MreRenderer.Fallback || sliderBackend == MreRenderer.Fallback)) {
-                        Label("Vulkan unavailable. Canvas is handling the affected controls.",muted,12,
-                            modifier=Modifier.padding(start=20.dp,end=20.dp,top=10.dp))
+                        Row(Modifier.fillMaxWidth().padding(end=12.dp,top=2.dp)) {
+                            Backend("Navbar",navBackend,muted,accent,Modifier.weight(1f))
+                            Backend("Slider",sliderBackend,muted,accent,Modifier.weight(1f))
+                            Backend("Switch",switchBackend,muted,accent,Modifier.weight(1f))
+                        }
+                        if (vulkan && trialBackend(navBackend,sliderBackend,switchBackend) == MreRenderer.Fallback) {
+                            Label("Vulkan unavailable. Canvas is handling the affected controls.",muted,12,
+                                modifier=Modifier.padding(end=12.dp,top=10.dp))
+                        }
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
-            FpsPanel(dark, vulkan, navBackend, sliderBackend, reduced, counters) { trial = it }
+            FpsPanel(dark, vulkan, navBackend, sliderBackend, switchBackend, reduced, counters) { trial = it }
         }
     }
 }
@@ -274,12 +262,13 @@ private fun Backend(name: String, mode: MreRenderer, muted: Color, accent: Color
         MreRenderer.Vulkan -> "Vulkan"
         MreRenderer.Canvas, MreRenderer.Fallback -> "Canvas"
     }
-    Row(modifier,verticalAlignment=Alignment.CenterVertically) {
-        Label(name,muted,13)
-        Spacer(Modifier.width(7.dp))
-        Box(Modifier.size(6.dp).background(if(mode==MreRenderer.Vulkan) Color(0xFF16B780)
-            else muted.copy(.55f),CircleShape))
-        Spacer(Modifier.width(4.dp))
-        Label(label,if(mode==MreRenderer.Vulkan)accent else muted,13,FontWeight.SemiBold)
+    Column(modifier) {
+        Label(name,muted,12)
+        Row(Modifier.padding(top=3.dp),verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.size(6.dp).background(if(mode==MreRenderer.Vulkan) Color(0xFF16B780)
+                else muted.copy(.55f),CircleShape))
+            Spacer(Modifier.width(5.dp))
+            Label(label,if(mode==MreRenderer.Vulkan)accent else muted,13,FontWeight.SemiBold)
+        }
     }
 }

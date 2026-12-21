@@ -379,6 +379,91 @@ internal fun DrawScope.drawMreSlider(frame: FloatArray, dark: Boolean, backdrop:
     }
 }
 
+// The switch rail is closer to the thumb than the backdrop. Invert the
+// 3.5 dp shader projection along its contour, then clip to the thumb. The
+// uncovered portion of the rail keeps its original, stationary outline.
+private fun GlassInk.switchRail(
+    cx: Float, cy: Float, half: Float, h: Float, slope: Float, frame: FloatArray
+): Path {
+    val radius = minOf(half, h)
+    val span = half - radius
+    val band = minOf(8.5f, radius*.6f)
+    val power = 3.5f * frame[7]
+    rail.reset()
+    for (side in 0..1) {
+        for (j in 0..48) {
+            val i = if (side == 0) j else 48-j
+            val sx = when {
+                i < 16 -> -14f - 14f * capX[i]
+                i > 32 -> 14f + 14f * capX[48-i]
+                else -> (i - 24) * 1.75f
+            } - cx
+            val sy = (if (side == 0) -14f else 14f) * capY[minOf(i, 48-i, 16)] - cy
+            var x = sx
+            var y = sy
+            if (power > 0f && abs(sx) <= half + 6f) {
+                // Damped iteration converges even at the maximum Bend gain.
+                for (step in 0 until 5) {
+                    val aspect = 1f + slope * x.coerceIn(-half, half)
+                    val nx = x - x.coerceIn(-span, span)
+                    val ny = y / aspect
+                    val t = ((sqrt(nx*nx + ny*ny) - radius + band) / band).coerceIn(0f, 1f)
+                    if (t == 0f && step == 0) break
+                    val gy = ny / aspect
+                    val gx = nx - slope*ny*gy
+                    val inv = 1f / sqrt(maxOf(gx*gx + gy*gy, .000001f))
+                    val a = 3.8f * t*t*(3f - 2f*t)
+                    val k = sqrt(2.25f + 1.25f*a*a)
+                    val flow = .93f + .14f*frame[2] + .12f*gx*inv*frame[31]
+                    val ray = power * flow * inv * a*(k-1f)/(k+a*a)
+                    x += .7f * (sx - gx*ray - x)
+                    y += .7f * (sy - gy*ray - y)
+                }
+            }
+            if (j == 0 && side == 0) rail.moveTo(x,y) else rail.lineTo(x,y)
+        }
+    }
+    rail.close()
+    return rail
+}
+
+internal fun DrawScope.drawMreSwitch(frame: FloatArray, dark: Boolean, backdrop: BackdropFrame? = null) {
+    val d = density
+    val width = size.width/d
+    val half = 18f * frame[LENS + 3]
+    val h = 15f * frame[LENS + 4]
+    if (width <= 56f || half <= 0f || h <= 0f) return
+    val ink = inkCache.get()!!
+    val x = (frame[LENS + 1] - .5f) * 28f
+    val y = (frame[LENS + 2] - .5f) * 30f - frame[2]*1.2f
+    val slope = .125f * frame[31] / half
+    val path = ink.shape(half, h, slope)
+    val t = frame[0] * frame[0] * (3f - 2f*frame[0])
+    val off = if (dark) Color(0xFF62718E) else Color(0xFFADBCCC)
+    val color = Color(
+        off.red + t*(blue.red - off.red), off.green + t*(blue.green - off.green),
+        off.blue + t*(blue.blue - off.blue), .9f + .1f*t
+    )
+    val cx = width*.5f + x
+    translate(left = d*cx, top = center.y + d*y) {
+        scale(d, d, pivot = Offset.Zero) {
+            val canvas = drawContext.canvas.nativeCanvas
+            val outer = canvas.save()
+            canvas.clipOutPath(path.asAndroidPath())
+            drawRoundRect(color, Offset(-28f-x,-14f-y), Size(56f,28f), CornerRadius(14f))
+            canvas.restoreToCount(outer)
+            if (backdrop != null) {
+                ink.mesh.draw(this, backdrop, cx, y, half, h, frame, dark, false, path, slope)
+            }
+            val inner = canvas.save()
+            canvas.clipPath(path.asAndroidPath())
+            drawPath(ink.switchRail(x,y,half,h,slope,frame), color, alpha = .42f)
+            canvas.restoreToCount(inner)
+            lens(ink, half, h, frame, dark, false, slope)
+        }
+    }
+}
+
 // The transparent center is never painted. The lips, reflected arcs and
 // contact shadow are independent of the transmitted content underneath.
 private fun DrawScope.lens(

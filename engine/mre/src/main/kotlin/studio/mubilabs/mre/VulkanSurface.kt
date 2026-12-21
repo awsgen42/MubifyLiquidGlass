@@ -277,7 +277,11 @@ internal fun GlassSurface(scene: Scene, kind: Int, dark: Boolean, preferVulkan: 
             Canvas(Modifier.matchParentSize()) {
                 val frame = scene.read()
                 scale(if (rtl) -1f else 1f, 1f, center) {
-                    if (kind == NAV) drawMreNav(frame, dark, art) else drawMreSlider(frame, dark, art)
+                    when (kind) {
+                        NAV -> drawMreNav(frame, dark, art)
+                        SLIDER -> drawMreSlider(frame, dark, art)
+                        SWITCH -> drawMreSwitch(frame, dark, art)
+                    }
                 }
                 if (state != MreRenderer.Starting) scene.onFrame?.invoke(state)
             }

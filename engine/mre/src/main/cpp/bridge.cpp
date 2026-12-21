@@ -37,7 +37,8 @@ Java_studio_mubilabs_mre_NativeBridge_advance(JNIEnv* env, jobject, jobject stor
     auto* engine = address(env,storage);
     if (!engine) return JNI_FALSE;
     if (!result || env->GetArrayLength(result) < Engine::kFrameSize ||
-        kind < 0 || kind > 1 || phase < 0 || phase > 3) {
+        kind < Engine::Navigation || kind > Engine::Switch ||
+        phase < Engine::Release || phase > Engine::Cancel) {
         env->ThrowNew(env->FindClass("java/lang/IllegalArgumentException"), "Invalid MRE frame");
         return JNI_FALSE;
     }

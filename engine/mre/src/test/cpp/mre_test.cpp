@@ -32,9 +32,14 @@ struct Driver {
         assert(f[12] == .5f && f[13] == .5f && f[14] == 1 && f[15] == 1);
         assert(near(f[17], f[19] * .5f));
         assert(f[23] == .5f);
-        if (kind == E::Slider) {
+        if (kind != E::Navigation) {
             assert(f[6] == 0 && f[19] == f[0] && near(f[22], f[0]));
             for (int i = 0; i < 4; ++i) assert(f[27 + i] == f[22 + i]);
+            if (kind == E::Switch) {
+                assert(f[24] <= 1.20f && f[25] <= 1.18f);
+                assert(1.f + (f[24] - 1.f) * 1.5f <= 1.30f);
+                assert(1.f + (f[25] - 1.f) * 1.5f <= 1.27f);
+            }
         } else {
             assert(f[19] == 0 && near(f[22], (f[0] + .5f) / 3.f));
             assert(near(f[24], f[4] / 3) && near(f[25], f[5] * (58.f / 68.f)));
@@ -107,6 +112,41 @@ void sliderMotion() {
     assert(d.f[19] == 0);
     d.settle(9, E::Release);
     assert(d.f[19] == 1);
+}
+
+void switchMotion() {
+    Driver d(E::Switch);
+    assert(!d.step(0, 0, E::Release));
+    assert(d.f[0] == 0 && d.f[24] == 1 && d.f[25] == 1 && d.f[10] == 15);
+    assert(d.step(.048f, 1, E::Tap));
+    assert(d.f[0] > .35f && d.f[0] < .65f && d.f[8] > .5f);
+    assert(d.f[10] == 15);
+    const float x = d.f[0], speed = d.f[3];
+    assert(d.step(0, 0, E::Tap) && d.f[0] == x && d.f[3] == speed);
+    d.settle(0, E::Release);
+    assert(d.f[24] == 1 && d.f[25] == 1 && d.f[8] == 0);
+
+    d.settle(.49f, E::Drag);
+    assert(d.f[0] == .49f && near(d.f[24], 1.13f) && near(d.f[25], 1.175f));
+    assert(d.step(0, .49f, E::Release));
+    assert(d.f[0] == .49f && d.f[1] == 1);
+    d.settle(.49f, E::Release);
+    assert(d.f[0] == 0 && d.f[2] == 0);
+    // The greatest float below 0.5 must not round up during quantization.
+    assert(!d.step(0, 0x1.fffffep-2f, E::Release, true) && d.f[0] == 0);
+    d.settle(.5f, E::Drag);
+    d.settle(.5f, E::Release);
+    assert(d.f[0] == 1 && d.f[19] == 1 && d.f[1] == 0);
+    d.settle(.15f, E::Drag);
+    d.settle(1, E::Cancel);
+    assert(d.f[0] == 1 && d.f[8] == 0);
+
+    d.step(.022f, 0, E::Tap);
+    assert(!d.step(0, .35f, E::Drag, true) && d.f[0] == .35f);
+    assert(!d.step(0, .35f, E::Release, true) && d.f[0] == 0);
+    assert(d.f[1] == 0 && d.f[2] == 0 && d.f[8] == 0 && d.f[31] == 0);
+    d.core.reset(0, 1);
+    assert(!d.step(0, 1, E::Release) && d.f[0] == 1 && d.f[10] == 15);
 }
 
 void reducedMotionAndReset() {
@@ -201,9 +241,9 @@ void robustInputs() {
     d.step(.02f, __builtin_nanf(""), 99, true);
     assert(d.f[0] == 0);
     unsigned seed = 1;
-    for (int i = 0; i < 16000; ++i) {
+    for (int i = 0; i < 24000; ++i) {
         seed = seed * 1664525u + 1013904223u;
-        d.kind = (i / 250) % 2;
+        d.kind = (i / 250) % 3;
         const float target = static_cast<float>(seed % 3000) / 1000.f - .5f;
         const float dt = static_cast<float>((seed >> 20) % 128) / 1000.f;
         d.step(dt, target, (seed >> 15) & 3, (i % 29) == 0);
@@ -215,12 +255,14 @@ int main() {
     holdAndRelease();
     pulseAndRetarget();
     sliderMotion();
+    switchMotion();
     reducedMotionAndReset();
     timing();
     liquidReversal(E::Navigation);
     liquidReversal(E::Slider);
+    liquidReversal(E::Switch);
     directionalSymmetry();
     robustInputs();
-    puts("MRE host tests passed (9 groups including 16,000 mixed input frames)");
+    puts("MRE host tests passed (11 groups including 24,000 mixed input frames)");
     return 0;
 }

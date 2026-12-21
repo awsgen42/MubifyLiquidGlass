@@ -83,14 +83,16 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
                   bool reduced, float* out) noexcept {
     if (!out) return false;
     const bool nav = kind == Navigation;
-    kind = nav ? Navigation : Slider;
+    const bool toggle = kind == Switch;
+    if (!nav && !toggle) kind = Slider;
     if (kind_ != kind) {
         kind_ = kind;
         phase_ = Release;
         pulse_ = coast_ = 0.f;
-        flow_.gain = nav ? .095f : .18f;
+        flow_.gain = nav ? .095f : (toggle ? .12f : .18f);
         flow_.clear();
-        position_.snap(nav ? seedTab_ : seedValue_);
+        const float seed = toggle ? (seedValue_ >= .5f ? 1.f : 0.f) : seedValue_;
+        position_.snap(nav ? seedTab_ : seed);
         expansion_.snap(0.f);
         lift_.snap(0.f);
         first_ = true;
@@ -99,17 +101,20 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
     const bool held = phase == Drag;
     const float end = nav ? 2.f : 1.f;
     target = clamp(target, 0.f, end);
+    // Quantize the destination only. Position and velocity carry through
+    // when a switch crosses halfway, reverses direction or leaves the finger.
     if (nav && !held) target = static_cast<float>(static_cast<int>(target + .5f));
+    if (toggle && !held) target = target >= .5f ? 1.f : 0.f;
 
     if (phase == Cancel || reduced || held) {
         pulse_ = coast_ = 0.f;
     } else if (phase == Tap && (phase_ != Tap || target != lastTarget_)) {
         // A pulse survives the input event. A subsequent tap retargets it
         // without reinitializing position, expansion or their velocities.
-        pulse_ = nav ? .105f : .085f;
+        pulse_ = nav ? .105f : (toggle ? .095f : .085f);
         coast_ = 0.f;
-    } else if (phase_ == Drag && nav) {
-        coast_ = .135f;
+    } else if (phase_ == Drag && (nav || toggle)) {
+        coast_ = nav ? .135f : .085f;
     }
     phase_ = phase;
     lastTarget_ = target;
@@ -124,14 +129,15 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
 
     // Discard time spent suspended. There is no catch-up loop after resume.
     float time = clamp(dtSeconds, 0.f, .1f);
-    const float follow = held ? (nav ? 75.f : 94.f) : (nav ? 23.f : 34.f);
+    const float follow = held ? (nav ? 75.f : 94.f) : (nav ? 23.f : (toggle ? 31.f : 34.f));
+    const float damping = held ? 1.f : (toggle ? .94f : .86f);
     while (time > 0.f) {
         constexpr float maxStep = 1.f / 240.f;
         float h = time < maxStep ? time : maxStep;
         if (pulse_ > 0.f && pulse_ < h) h = pulse_;
         if (coast_ > 0.f && coast_ < h) h = coast_;
         const bool up = held || pulse_ > 0.f || coast_ > 0.f;
-        position_.integrate(target, follow, held ? 1.f : .86f, h, &flow_);
+        position_.integrate(target, follow, damping, h, &flow_);
         if (position_.x < 0.f || position_.x > end)
             position_.snap(clamp(position_.x, 0.f, end));
         expansion_.integrate(up ? 1.f : 0.f, up ? 41.f : 25.f, up ? .76f : .83f, h);
@@ -167,6 +173,7 @@ bool Engine::Layer::place(const Layer* parent, float offsetX, float offsetY,
 
 void Engine::emit(float* out, bool reduced) noexcept {
     const bool nav = kind_ == Navigation;
+    const bool toggle = kind_ == Switch;
     const float distance = position_.x;
     const float expansion = unit(expansion_.x);
     const float speed = flow_.speed(position_.v);
@@ -176,8 +183,9 @@ void Engine::emit(float* out, bool reduced) noexcept {
     const float lift = baseLift + .42f * load * baseLift * (1.f - baseLift);
     const float shear = (.25f * speed + .75f * flow_.direction) * lift;
     const float strain = load * lift;
-    const float sx = 1.f + expansion * (nav ? .25f : .14f) + .068f * strain;
-    const float sy = 1.f + expansion * (nav ? .30f : .20f) - .032f * strain * expansion;
+    // Leave headroom for a 1.5x stretch setting in the compact switch surface.
+    const float sx = 1.f + expansion * (nav ? .25f : (toggle ? .13f : .14f)) + .068f * strain;
+    const float sy = 1.f + expansion * (nav ? .30f : (toggle ? .175f : .20f)) - .032f * strain * expansion;
     const float depth = nav ? (.025f * expansion + .022f * strain) : 0.f;
     const float refraction = unit(.54f + .32f * lift + .14f * strain);
     // The elastic shape can lag. The color split must stop at zero velocity
@@ -199,7 +207,8 @@ void Engine::emit(float* out, bool reduced) noexcept {
         nav ? sx / 3.f : sx, nav ? sy * (58.f / 68.f) : sy, first_);
     if (tree_[Foreground].place(nav ? &rail : &lens, 0.f, 0.f, 1.f, 1.f, first_))
         dirty |= 1u << Foreground;
-    if (depth != prevDepth_ || (moved && depth > 0.f)) dirty |= 1u << Rail;
+    // Switch tint follows the thumb and the rail bends under its bevel.
+    if (depth != prevDepth_ || (moved && (depth > 0.f || toggle))) dirty |= 1u << Rail;
     if (moved || refraction != prevRefraction_ || split != prevSplit_ ||
         shear != prevShear_ || lift != prevLift_)
         dirty |= (1u << Lens) | (1u << Foreground);

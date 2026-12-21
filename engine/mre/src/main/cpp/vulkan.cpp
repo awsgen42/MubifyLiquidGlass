@@ -1,4 +1,4 @@
-// Phase 03. The owner serializes creation, drawing and disposal on its render
+// The owner serializes creation, drawing and disposal on its render
 // thread. No View, SurfaceTexture or JNI local reference is retained here.
 #define VK_USE_PLATFORM_ANDROID_KHR 1
 #include <android/native_window.h>
@@ -58,6 +58,7 @@ struct Upload {
     void* mapped{};
     VkDeviceSize bytes{};
     bool coherent{};
+    uint32_t idleUses{};
     void clear(VkDevice device) {
         if (mapped) vkUnmapMemory(device, memory);
         if (buffer) vkDestroyBuffer(device, buffer, nullptr);
@@ -356,6 +357,7 @@ bool Renderer::stage(const void* data, uint32_t width, uint32_t height, uint32_t
     if (!ok(vkWaitForFences(device, 1, &slot.submitted, VK_TRUE, kWaitNs), "upload wait"))
         return false;
     auto& staging = slot.upload;
+    staging.idleUses = 0;
     const size_t row = size_t(width) * 4;
     if (!makeUpload(staging, row * height)) return false;
     auto* dst = static_cast<uint8_t*>(staging.mapped);
@@ -616,6 +618,13 @@ bool Renderer::draw(const float* push) {
         auto& slot = slots[cursor];
         if (!ok(vkWaitForFences(device, 1, &slot.submitted, VK_TRUE, kWaitNs), "slot wait"))
             return false;
+        // A large photograph can otherwise leave a full-size staging copy
+        // in each of two slots on every control. The matching fence has
+        // already signalled. Leave the sampled texture and any pending
+        // transfer alone, and keep scratch space for frequently updated art.
+        auto& scratch = slot.upload;
+        if (!pendingUpload && scratch.bytes >= 4u * 1024u * 1024u &&
+            ++scratch.idleUses >= 12) scratch.clear(device);
         uint32_t index = 0;
         const auto acquired = vkAcquireNextImageKHR(device, chain, kWaitNs,
                                                     slot.acquired, VK_NULL_HANDLE, &index);

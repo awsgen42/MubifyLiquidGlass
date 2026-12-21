@@ -3,7 +3,7 @@ layout(location = 0) out vec4 color;
 
 // All six records are updated together from one native frame.
 layout(push_constant, std430) uniform Frame {
-    vec4 view;   // extent in pixels, density, kind (0 navigation, 1 slider)
+    vec4 view;   // extent in pixels, density, kind (0 navigation, 1 slider, 2 switch)
     vec4 state;  // logical position, expansion, optical lift, signed velocity
     vec4 form;   // base optical power, zoom delta, inward depth, refraction
     vec4 light;  // dispersion, directional flex, dark mode, slider fill
@@ -80,7 +80,17 @@ vec4 slider(vec2 p, float width, float cx, float rx, float aa) {
     return c;
 }
 
+// The switch tint follows physical travel, even if the user reverses
+// direction before committing a new logical state.
+vec4 switchTrack(vec2 p, float width, float aa) {
+    float d = capsule(p - vec2(width * 0.5, 0.0), vec2(28.0, 14.0));
+    vec3 off = (pc.light.z > 0.5 ? vec3(98,113,142) : vec3(173,188,204)) / 255.0;
+    float amount = smoothstep(0.0, 1.0, pc.state.x);
+    return over(vec4(0.0), mix(off, blue, amount), coverage(d, aa) * (0.90 + 0.10 * amount));
+}
+
 vec4 material(vec2 p, float width, float cx, float rx, float aa) {
+    if (pc.view.w > 1.5) return switchTrack(p, width, aa);
     return pc.view.w < 0.5 ? rail(p, width, cx, rx, aa) : slider(p, width, cx, rx, aa);
 }
 
@@ -103,26 +113,29 @@ void main() {
     vec2 extent = pc.view.xy / density;
     float width = extent.x;
     bool nav = pc.view.w < 0.5;
+    bool toggle = pc.view.w > 1.5;
     bool dark = pc.light.z > 0.5;
     float aa = 0.65 / density;
     color = vec4(0.0);
-    if (width <= (nav ? 30.0 : 72.0) || min(pc.lens.z, pc.lens.w) <= 0.0) return;
+    if (width <= (nav ? 30.0 : toggle ? 56.0 : 72.0) || min(pc.lens.z, pc.lens.w) <= 0.0) return;
 
     // Coordinates are dp, with Y measured from the midline of the surface.
     vec2 p = gl_FragCoord.xy / density - vec2(0.0, extent.y * 0.5);
     float rx = nav ? min((width - 10.0) * pc.lens.z * 0.5, width * 0.5 - 2.0)
-                   : 27.0 * pc.lens.z;
-    float ry = (nav ? 34.0 : 18.0) * pc.lens.w;
+                   : (toggle ? 18.0 : 27.0) * pc.lens.z;
+    float ry = (nav ? 34.0 : toggle ? 15.0 : 18.0) * pc.lens.w;
     float cx = nav ? clamp(5.0 + (width - 10.0) * pc.lens.x, rx + 2.0, width - rx - 2.0)
+                   : toggle ? width * 0.5 + (pc.lens.x - 0.5) * 28.0
                    : 36.0 + (width - 72.0) * pc.lens.x;
     float lift = pc.state.z;
     float flex = pc.light.y;
-    float cy = (pc.lens.y - 0.5) * (nav ? 68.0 : 36.0) - (nav ? 0.0 : 1.65 * lift);
+    float cy = (pc.lens.y - 0.5) * (nav ? 68.0 : toggle ? 30.0 : 36.0)
+               - (nav ? 0.0 : toggle ? 1.2 : 1.65) * lift;
     vec2 local = p - vec2(cx, cy);
 
     // The leading side swells and the trailing side contracts. The signed
     // velocity is spring-driven, so a reversal passes through a symmetric lens.
-    float slope = (nav ? 0.115 : 0.145) * flex / rx;
+    float slope = (nav ? 0.115 : toggle ? 0.125 : 0.145) * flex / rx;
     float aspect = 1.0 + slope * clamp(local.x, -rx, rx);
     vec2 q = vec2(local.x, local.y / aspect);
     float radius = min(rx, ry);
@@ -152,6 +165,9 @@ void main() {
     vec2 ray = normal * (bend * pc.form.w * flow);
     vec2 projected = p + ray * (nav ? 6.2 : 3.5) * inside;
     vec4 c = material(projected, width, cx, rx, aa);
+    // Transmit the scene through the thumb, even without a bound bitmap.
+    // Attenuate premultiplied color and alpha together at the contour.
+    if (toggle) c *= mix(1.0, 0.42, inside);
 
     if (inside > 0.0 && pc.backdrop.z != 0.0) {
         // The art sits behind the rail. Its greater depth produces a larger

@@ -44,7 +44,8 @@ internal fun LiveStage(image: Bitmap, photo: Boolean, dark: Boolean,
                       reduced: Boolean, auto: Boolean, play: (Boolean) -> Unit,
                       selected: Int, intensity: Float, vulkan: Boolean, running: Boolean,
                       counters: ControlCounters, tab: (Int) -> Unit, slide: (Float) -> Unit,
-                      navMode: (MreRenderer) -> Unit, sliderMode: (MreRenderer) -> Unit) {
+                      navMode: (MreRenderer) -> Unit, sliderMode: (MreRenderer) -> Unit,
+                      switchMode: (MreRenderer) -> Unit) {
     val shape = RoundedCornerShape(26.dp)
     val surface = if (dark) Color(0xFF171F30) else Color.White
     val muted = if (dark) Color(0xFFBCD1E9) else Color(0xFF465E79)
@@ -57,6 +58,11 @@ internal fun LiveStage(image: Bitmap, photo: Boolean, dark: Boolean,
             .testTag("moving-stage"), zoom = zoom, initialPanY=if (photo) .5f else 0f,
             autoPan = auto && !running && !reduced, sweep = if (running) intensity else null,
             onManualPan = { play(false) }) {
+            StageSwitch(
+                auto, play, if (running) "Switch" else "Auto pan", dark, reduced, vulkan,
+                enabled = !reduced && !running, counters = counters, report = switchMode,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top=4.dp, end=4.dp)
+            )
             Column(Modifier.align(Alignment.BottomCenter).padding(bottom=3.dp)) {
                 Box(Modifier.fillMaxWidth().height(65.dp),contentAlignment=Alignment.Center) {
                     Box(Modifier.padding(horizontal=24.dp).fillMaxWidth().height(34.dp)
@@ -80,12 +86,25 @@ internal fun LiveStage(image: Bitmap, photo: Boolean, dark: Boolean,
                 Label("Zoom ${(zoom*100).roundToInt()}%",accent,14,FontWeight.SemiBold)
                 Label(if(photo) "Drag to pan your photo." else "Swipe the artwork to scroll.",muted,12)
             }
-            Box(Modifier.clip(CircleShape).background(if(auto) accent else surface)
-                .clickable(enabled=!reduced,role=Role.Button) { play(!auto) }
-                .padding(horizontal=16.dp).heightIn(min=44.dp),contentAlignment=Alignment.Center) {
-                Label(if(auto) "Pause" else "Auto pan",
-                    if(reduced) muted.copy(.54f) else if(auto) surface else accent,13,FontWeight.Bold)
-            }
+            Label(if (reduced) "Motion off" else if (auto) "Playing" else "Paused",
+                if (auto) accent else muted, 12, FontWeight.SemiBold,
+                Modifier.background(surface, CircleShape).padding(horizontal=12.dp, vertical=6.dp))
         }
+    }
+}
+
+@Composable
+internal fun StageSwitch(
+    checked: Boolean, set: (Boolean) -> Unit, name: String, dark: Boolean,
+    reduced: Boolean, vulkan: Boolean, enabled: Boolean, counters: ControlCounters,
+    report: (MreRenderer) -> Unit, modifier: Modifier = Modifier
+) {
+    val paper = if (dark) Color(0xFF101A30) else Color.White
+    val ink = if (dark) Color.White else Color(0xFF142847)
+    MreSwitch(checked, set, name, modifier, dark=dark, reducedMotion=reduced,
+        preferVulkan=vulkan, enabled=enabled, onFrame=counters.switchFrame, onRenderer=report) {
+        Label(it, ink, 12, FontWeight.SemiBold,
+            Modifier.background(paper.copy(.88f), CircleShape)
+                .padding(horizontal=10.dp, vertical=6.dp))
     }
 }

@@ -1,8 +1,8 @@
-# Mubify Render Engine · Phase 05
+# Mubify Render Engine · Phase 06
 
-[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-05/engine/downloads/MRE-Phase05-APK.zip) · [Source, previews and guide](engine/) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-06/engine/downloads/MRE-Phase06-APK.zip) · [Source, previews and guide](engine/) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-By MubiLabs. Tune refraction, magnification, RGB dispersion and elastic stretch in both the Vulkan and Canvas renderers.
+By MubiLabs. MreSwitch joins the navigation bar and slider. Try the refractive switch on your artwork and compare Vulkan with Canvas across all three controls.
 
 ---
 

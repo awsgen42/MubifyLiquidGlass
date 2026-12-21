@@ -11,12 +11,58 @@ class WindowSamplesTest {
         repeat(8) {
             counters.navbarFrame(MreRenderer.Vulkan)
             counters.sliderFrame(MreRenderer.Canvas)
+            counters.switchFrame(MreRenderer.Fallback)
         }
         val end = System.nanoTime() + 1_000_000L
         assertNotNull(counters.navRate(MreRenderer.Vulkan, start, end))
         assertNotNull(counters.sliderRate(MreRenderer.Canvas, start, end))
         assertNull(counters.sliderRate(MreRenderer.Vulkan, start, end))
         assertNull(counters.navRate(MreRenderer.Canvas, start, end))
+        assertNotNull(counters.switchRate(MreRenderer.Fallback, start, end))
+        assertNull(counters.switchRate(MreRenderer.Vulkan, start, end))
+        assertNull(counters.switchRate(MreRenderer.Canvas, start, end))
+    }
+
+    @Test fun comparisonRequiresAllThreeUpdatesInTheSamePass() {
+        val counters = ControlCounters()
+        val mode = MreRenderer.Vulkan
+        val window = Reading(60.0, 300, 16.7, 0)
+        repeat(4) { counters.switchFrame(mode) }
+        val start = System.nanoTime()
+        repeat(8) {
+            counters.navbarFrame(mode)
+            counters.sliderFrame(mode)
+            counters.switchFrame(MreRenderer.Canvas)
+        }
+        assertNull(counters.measured(window, mode, start, System.nanoTime() + 1L))
+        repeat(4) { counters.switchFrame(mode) }
+        val until = System.nanoTime() + 1L
+        val result = checkNotNull(counters.measured(window, mode, start, until))
+        assertEquals(window.fps, result.fps, .001)
+        assertNotNull(result.navbarHz)
+        assertNotNull(result.sliderHz)
+        assertNotNull(result.switchHz)
+    }
+
+    @Test fun switchCanDelayOrInvalidateAnOtherwiseReadyRun() {
+        for (mode in listOf(MreRenderer.Canvas, MreRenderer.Vulkan)) {
+            assertEquals(mode, trialBackend(mode, mode, mode))
+            assertEquals(MreRenderer.Starting, trialBackend(mode, mode, MreRenderer.Starting))
+            assertEquals(MreRenderer.Fallback, trialBackend(mode, mode, MreRenderer.Fallback))
+        }
+        assertEquals(MreRenderer.Starting,
+            trialBackend(MreRenderer.Canvas, MreRenderer.Canvas, MreRenderer.Vulkan))
+    }
+
+    @Test fun switchAlternatesEveryHalfSecondOnBothBackends() {
+        for (step in 0L..9L) {
+            val start = step * 500_000_000L
+            for (elapsed in listOf(start, start + 499_999_999L)) {
+                val gpu = pose(true, elapsed)
+                assertEquals(step % 2L != 0L, gpu.checked)
+                assertEquals(gpu.copy(vulkan = false), pose(false, elapsed))
+            }
+        }
     }
 
     @Test fun countsOnlyTheMeasuredWindowAndToleratesDuplicateReports() {

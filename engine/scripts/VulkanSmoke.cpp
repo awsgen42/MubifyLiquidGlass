@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <string>
 #include <vector>
 
 namespace {
@@ -29,6 +30,8 @@ static_assert(sizeof(Pixel) == 4);
 using Image = std::vector<Pixel>;
 constexpr uint32_t width = 660;
 constexpr uint32_t maxHeight = 212;
+constexpr uint32_t switchWidth = 168;
+constexpr uint32_t switchHeight = 112;
 constexpr VkFormat rgba = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkDeviceSize bytes = width * maxHeight * sizeof(Pixel);
 
@@ -54,6 +57,7 @@ struct Offscreen {
     VkDescriptorSetLayout bindings{};
     VkDescriptorPool descriptors{};
     VkDescriptorSet material{};
+    unsigned renders = 0;
 
     Offscreen() {
         VkInstanceCreateInfo ic{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -329,8 +333,10 @@ struct Offscreen {
     }
 
     Image draw(const Push& constants) {
+        ++renders;
+        const auto w = static_cast<uint32_t>(constants[0]);
         const auto h = static_cast<uint32_t>(constants[1]);
-        check(h <= maxHeight, "render target too small");
+        check(w <= width && h <= maxHeight, "render target too small");
         const auto cmd = startCommands();
         VkClearValue clear{};
         VkRenderPassBeginInfo r{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -362,7 +368,7 @@ struct Offscreen {
         vkUnmapMemory(device, staging);
         for (const Pixel& p : image)
             check(std::max({p.r,p.g,p.b}) <= p.a, "output must be premultiplied");
-        for (const auto i : {0u, width-1, width*(h-1), width*h-1})
+        for (const auto i : {0u, w-1, width*(h-1), width*(h-1)+w-1})
             check(image[i].a == 0, "transparent corners");
         return image;
     }
@@ -390,11 +396,13 @@ struct Offscreen {
 };
 
 // Compose the readback over a pale or charcoal test backdrop for inspection.
-void capture(const Image& image, const char* name, bool dark = false, const Image* texture = nullptr) {
+void capture(const Image& image, const std::string& name, bool dark = false, const Image* texture = nullptr) {
     std::ofstream out(name, std::ios::binary);
-    out << "P6\n" << width << " " << image.size()/width << "\n255\n";
+    const auto w = image.size()/width == switchHeight ? switchWidth : width;
+    out << "P6\n" << w << " " << image.size()/width << "\n255\n";
     const Pixel solid = dark ? Pixel{25,34,52,255} : Pixel{219,239,248,255};
     for (size_t i=0; i<image.size(); ++i) {
+        if (i%width >= w) continue;
         const auto p = image[i];
         const auto y = ((i / width) * maxHeight + maxHeight/2) / (image.size()/width);
         const Pixel bg = texture ? texture->at(width*y + i%width) : solid;
@@ -413,7 +421,9 @@ struct Control {
     Push sample(float target, int phase, int frames, bool dark=false) {
         float f[mre::Engine::kFrameSize]{};
         for (int i=0; i<frames; ++i) engine.step(1.f/60,kind,target,phase,false,f);
-        return {width, kind == 0 ? 212.f : 144.f, 2.f, float(kind),
+        const bool toggle = kind == mre::Engine::Switch;
+        return {float(toggle ? switchWidth : width), toggle ? float(switchHeight) : kind == 0 ? 212.f : 144.f,
+                2.f, float(kind),
                 // Match the six vec4s sent by packFrame with default optics.
                 f[0], f[1], f[2], f[3], f[7], 0.f, f[6], f[7],
                 f[8], f[31], float(dark), f[19], f[22], f[23], f[24], f[25]};
@@ -441,12 +451,18 @@ Image pattern(bool verticalBars) {
     return art;
 }
 
+// Test at 2 px/dp. The switch occupies a smaller crop of the same texture.
+struct Lens { const char* name; float cx, cy, rx, ry; };
+Lens lens(const Push& p) {
+    if (p[3] == float(mre::Engine::Switch))
+        return {"switch", 56 + 56*p[16], 56 - 2.4f*p[6], 36*p[18], 30*p[19]};
+    if (p[3] == float(mre::Engine::Navigation))
+        return {"nav", 10 + p[16]*(width-20), 106, (width-20)*p[18]*.5f, 68*p[19]};
+    return {"slider", 72 + p[16]*(width-144), 72 - 3.3f*p[6], 54*p[18], 36*p[19]};
+}
+
 void verifyDisplacement(const Image& a, const Image& b, const Push& pc) {
-    const bool nav = pc[3] == 0;
-    const float cx = nav ? 10 + pc[16]*(width-20) : 72 + pc[16]*(width-144);
-    const float cy = pc[1]/2 - (nav ? 0.f : 3.3f*pc[6]);
-    const float rx = nav ? (width-20)*pc[18]*.5f : 54.f*pc[18];
-    const float ry = (nav ? 68.f : 36.f)*pc[19];
+    const auto [name,cx,cy,rx,ry] = lens(pc);
     unsigned displaced = 0, leaked = 0;
     for (size_t i=0; i<a.size(); ++i) {
         const int change = std::max({std::abs(a[i].r-b[i].r), std::abs(a[i].g-b[i].g),
@@ -458,7 +474,7 @@ void verifyDisplacement(const Image& a, const Image& b, const Push& pc) {
         // compositing or sampling the same UV cannot pass this assertion.
         if (x%period >= 5 && x%period < period-2 && change >= 12) ++displaced;
     }
-    std::cout << (nav?"Navigation":"Slider") << ": " << displaced
+    std::cout << name << ": " << displaced
               << " nonlocal samples, " << leaked << " changed outside lens bounds" << std::endl;
     check(displaced > 30, "no measurable backdrop displacement");
     check(leaked == 0, "backdrop leaks outside the lens");
@@ -471,7 +487,9 @@ int difference(Pixel a, Pixel b) {
 // Apply one control at a time to an identical, stationary held pose. The
 // slider fill also bends, so sample the clear interior above its track.
 void verifyOptics(Offscreen& renderer, const Image& grid, Push held, Push moving) {
-    const bool nav = held[3] == 0;
+    const auto pose = lens(held);
+    const std::string name = pose.name;
+    const bool toggle = held[3] == float(mre::Engine::Switch);
     auto sweep = [&](float refraction, float magnification) {
         auto p = held;
         p[9] = magnification - 1.f;
@@ -481,21 +499,18 @@ void verifyOptics(Offscreen& renderer, const Image& grid, Push held, Push moving
     const auto flat = sweep(0,0);
     const auto bevel = sweep(1.5f,0);
     const auto zoom = sweep(0,1.5f);
-    capture(flat,nav?"nav-flat.ppm":"slider-flat.ppm",false,&grid);
-    capture(bevel,nav?"nav-bevel.ppm":"slider-bevel.ppm",false,&grid);
-    capture(zoom,nav?"nav-zoom.ppm":"slider-zoom.ppm",false,&grid);
-    const float cx = nav ? 10 + held[16]*(width-20) : 72 + held[16]*(width-144);
-    const float cy = held[1]/2 - (nav ? 0.f : 3.3f*held[6]);
-    const float radius = (nav ? 68.f : 36.f) * held[19];
+    capture(flat,name+"-flat.ppm",false,&grid);
+    capture(bevel,name+"-bevel.ppm",false,&grid);
+    capture(zoom,name+"-zoom.ppm",false,&grid);
     unsigned magnified = 0, refracted = 0;
     for (size_t i=0; i<flat.size(); ++i) {
-        const float dx = std::abs(i%width + .5f - cx);
-        const float dy = cy - (i/width + .5f);
-        if (dx < 25 && dy > 13 && dy < 20) {
+        const float dx = std::abs(i%width + .5f - pose.cx);
+        const float dy = pose.cy - (i/width + .5f);
+        if (toggle ? (dx < 15 && std::abs(dy) < 12) : (dx < 25 && dy > 13 && dy < 20)) {
             check(difference(flat[i],bevel[i]) < 3, "refraction changed the clear center");
             magnified += difference(flat[i],zoom[i]) >= 20;
         }
-        if (dx < 20 && dy > radius-12 && dy < radius-2)
+        if (dx < 20 && dy > pose.ry-12 && dy < pose.ry-2)
             refracted += difference(flat[i],bevel[i]) >= 20;
     }
     check(magnified > 8, "magnification did not change central samples");
@@ -503,12 +518,13 @@ void verifyOptics(Offscreen& renderer, const Image& grid, Push held, Push moving
 
     // Change only the dispersion coefficient for the very same frame.
     check(held[12] == 0 && moving[12] > 0, "dispersion must follow motion");
-    moving[22] = moving[23] = 1;
+    moving[22] = held[22];
+    moving[23] = held[23];
     moving[12] *= 1.5f;
     const auto prism = renderer.draw(moving);
     moving[12] = 0;
     const auto clear = renderer.draw(moving);
-    capture(prism,nav?"nav-prism.ppm":"slider-prism.ppm",false,&grid);
+    capture(prism,name+"-prism.ppm",false,&grid);
     unsigned separated = 0;
     for (size_t i=0; i<prism.size(); ++i) {
         check(prism[i].a == clear[i].a, "dispersion changed coverage");
@@ -517,7 +533,7 @@ void verifyOptics(Offscreen& renderer, const Image& grid, Push held, Push moving
         separated += std::abs(red - blue) >= 20;
     }
     check(separated > 15, "motion prism did not separate red and blue");
-    std::cout << (nav?"Navigation":"Slider") << ": " << magnified << " center, "
+    std::cout << name << ": " << magnified << " center, "
               << refracted << " bevel, " << separated << " prism pixels" << std::endl;
 }
 } // namespace
@@ -527,7 +543,7 @@ int main() {
     const auto bands = pattern(false), grid = pattern(true);
     renderer.upload(bands);
     using E=mre::Engine;
-    Control nav(E::Navigation), slider(E::Slider);
+    Control nav(E::Navigation), slider(E::Slider), toggle(E::Switch);
     const auto rest = renderer.draw(nav.sample(1, E::Release, 1));
     auto navPush = nav.sample(1, E::Drag, 60);
     const auto held = renderer.draw(navPush);
@@ -558,20 +574,41 @@ int main() {
     // and an untouched clear patch of the interior above the track.
     check(alphaPeak(idle,407,36)>85 && alphaPeak(idle,407,54)<12, "clear slider lens and bright rim");
     check(alphaPeak(high,536,25)>85 && alphaPeak(high,407,36)<12, "thumb moves and expands");
-    // Bind the same opaque artwork to both controls, identity UV transform.
+    const auto off = renderer.draw(toggle.sample(0,E::Release,60));
+    const auto on = renderer.draw(toggle.sample(1,E::Release,60));
+    auto switchPush = toggle.sample(.5f,E::Drag,60);
+    const auto halfway = renderer.draw(switchPush);
+    capture(off,"switch-off.ppm");
+    capture(on,"switch-on.ppm");
+    capture(halfway,"switch-held.ppm");
+    // Probe the exposed rail and the center of each resting thumb.
+    const auto gray = off[56*width+112], blue = on[56*width+56];
+    check(gray.a > 220 && gray.r > 130 && gray.b-gray.r < 40, "off rail is neutral");
+    check(blue.a > 240 && blue.r < 40 && blue.b > 235, "on rail is blue");
+    check(off[56*width+56].a < 120 && on[56*width+112].a < 120, "switch transmits through thumb");
+    check(alphaPeak(halfway,84,18)>85 && alphaPeak(off,84,18)<20, "switch expands on hold");
+    // Bind the same opaque artwork to all controls at 1:1 horizontal scale.
     navPush[22] = navPush[23] = sliderPush[22] = sliderPush[23] = 1;
+    switchPush[22] = float(switchWidth)/width;
+    switchPush[23] = 1;
     const auto navBands = renderer.draw(navPush);
     const auto sliderBands = renderer.draw(sliderPush);
+    const auto switchBands = renderer.draw(switchPush);
     renderer.upload(grid);
     const auto navGrid = renderer.draw(navPush);
     const auto sliderGrid = renderer.draw(sliderPush);
+    const auto switchGrid = renderer.draw(switchPush);
     capture(navGrid, "nav-grid.ppm", false, &grid);
     capture(sliderGrid, "slider-grid.ppm", false, &grid);
+    capture(switchGrid, "switch-grid.ppm", false, &grid);
     capture(held, "nav-disabled.ppm", false, &grid);
     capture(high, "slider-disabled.ppm", false, &grid);
     verifyDisplacement(navBands, navGrid, navPush);
     verifyDisplacement(sliderBands, sliderGrid, sliderPush);
+    verifyDisplacement(switchBands, switchGrid, switchPush);
     verifyOptics(renderer,grid,navPush,moving);
     verifyOptics(renderer,grid,sliderPush,slider.sample(.3f,E::Drag,2));
-    std::cout << "PASS: 20 offscreen frames, alpha, motion, projection and independent optics\n";
+    verifyOptics(renderer,grid,switchPush,toggle.sample(1,E::Drag,2));
+    std::cout << "PASS: " << renderer.renders
+              << " offscreen frames, alpha, motion, projection and independent optics\n";
 }
