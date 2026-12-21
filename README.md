@@ -1,3 +1,9 @@
+# Mubify Render Engine · Phase 01
+
+This experimental branch adds [MRE and its demo](engine/) as a separate Android build. [Download MRE Lab](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-01/engine/downloads/MRE-Lab-Phase01.apk) · [Stable v0.24 library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+
+---
+
 # Mubify Liquid Glass
 
 Native Jetpack Compose components for Android by MubiLabs. Draw a glass header, a swipeable navigation lens, switches, sliders, buttons and menus over a shared live backdrop. Your app owns the screen content, state and navigation.

@@ -1,0 +1,95 @@
+package studio.mubilabs.mre
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.platform.LocalView
+import kotlinx.coroutines.channels.Channel
+import java.nio.ByteBuffer
+
+internal object NativeBridge {
+    init {
+        // A JVM test may supply a host build of the same two C++ translation units.
+        val host = if (System.getProperty("java.vm.name") == "Dalvik") null
+            else System.getProperty("mre.hostLibrary")
+        if (host == null) System.loadLibrary("mre_phase01") else System.load(host)
+    }
+    external fun capacity(): Int
+    external fun initialize(storage: ByteBuffer, tab: Int, value: Float)
+    external fun advance(storage: ByteBuffer, dt: Float, kind: Int, target: Float,
+                         phase: Int, reduced: Boolean, result: FloatArray): Boolean
+}
+
+internal const val NAV = 0
+internal const val SLIDER = 1
+internal const val RELEASE = 0
+internal const val HOLD = 1
+internal const val TAP = 2
+internal const val CANCEL = 3
+
+/** A single UI-thread owner. No callbacks cross JNI and no per-frame array is allocated. */
+internal class Scene(private val kind: Int, initial: Float) {
+    private val memory = ByteBuffer.allocateDirect(NativeBridge.capacity())
+    private val frame = FloatArray(32)
+    private var revision by mutableIntStateOf(0)
+    private val events = Channel<Unit>(Channel.CONFLATED)
+    private var phase = RELEASE
+    private var target = initial
+    private var reduce = false
+    private var lastExternal = initial
+    val held get() = phase == HOLD
+    init {
+        NativeBridge.initialize(memory, initial.toInt(), initial)
+        NativeBridge.advance(memory, 0f, kind, target, RELEASE, false, frame)
+    }
+
+    // Subscribe only the draw phase to native changes.
+    fun read(): FloatArray {
+        @Suppress("UNUSED_VARIABLE") val invalidate = revision
+        return frame
+    }
+    fun input(value: Float, command: Int) {
+        target = value
+        phase = command
+        events.trySend(Unit)
+    }
+    fun sync(value: Float, reduced: Boolean) {
+        if (reduced != reduce) {
+            reduce = reduced
+            events.trySend(Unit)
+        }
+        if (lastExternal != value) {
+            lastExternal = value
+            if (!held && target != value) input(value, TAP)
+        }
+    }
+
+    suspend fun drive(refreshHz: Float, scale: MotionDurationScale?) {
+        val first = 1f / (if (refreshHz in 24f..480f) refreshHz else 60f)
+        for (wake in events) {
+            var previous = -1L
+            do {
+                val now = withFrameNanos { it }
+                // Every event delivered before this frame is already reflected in target.
+                events.tryReceive()
+                val dt = if (previous < 0L) first else (now - previous) * 1e-9f
+                previous = now
+                val rate = scale?.scaleFactor ?: 1f
+                val still = reduce || rate <= 0f || !rate.isFinite()
+                val active = NativeBridge.advance(memory, if (still) 0f else dt / rate,
+                    kind, target, phase, still, frame)
+                if (!held) phase = RELEASE
+                if (frame[10] != 0f) revision++
+            } while (active)
+        }
+    }
+}
+
+@Composable internal fun rememberScene(kind: Int, value: Float, reduced: Boolean): Scene {
+    val scene = remember(kind) { Scene(kind, value) }
+    val view = LocalView.current
+    SideEffect { scene.sync(value, reduced) }
+    LaunchedEffect(scene, view) {
+        scene.drive(view.display?.refreshRate ?: 60f, coroutineContext[MotionDurationScale])
+    }
+    return scene
+}

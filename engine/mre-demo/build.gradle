@@ -1,0 +1,38 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+android {
+    namespace 'studio.mubilabs.mre.demo'
+    compileSdk 35
+    ndkVersion '27.3.13750724'
+    defaultConfig {
+        applicationId 'studio.mubilabs.mre.demo'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+    }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    testOptions { unitTests.includeAndroidResources = true }
+}
+dependencies {
+    implementation project(':mre')
+    implementation 'androidx.activity:activity-compose:1.9.3'
+    testImplementation 'androidx.compose.ui:ui-test-junit4:1.7.6'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'junit:junit:4.13.2'
+}
+// Run Robolectric against the same core and JNI entry points as Android.
+// Build with scripts/test-host.sh first, then supply -PmreTestLib=/absolute/path.
+if (providers.gradleProperty('mreTestLib').isPresent()) {
+    tasks.withType(Test).configureEach {
+        systemProperty 'mre.hostLibrary', providers.gradleProperty('mreTestLib').get()
+    }
+}

@@ -1,0 +1,30 @@
+plugins {
+    id 'com.android.library'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+android {
+    namespace 'studio.mubilabs.mre'
+    compileSdk 35
+    ndkVersion '27.3.13750724'
+    defaultConfig {
+        minSdk 26
+        consumerProguardFiles 'consumer-rules.pro'
+        ndk { abiFilters 'armeabi-v7a','arm64-v8a','x86','x86_64' }
+        externalNativeBuild {
+            ndkBuild { arguments 'APP_STL=c++_static', 'APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true' }
+        }
+    }
+    externalNativeBuild { ndkBuild { path file('src/main/cpp/Android.mk') } }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+dependencies {
+    api 'androidx.compose.ui:ui:1.7.6'
+    api 'androidx.compose.foundation:foundation:1.7.6'
+    api 'androidx.compose.runtime:runtime:1.7.6'
+}

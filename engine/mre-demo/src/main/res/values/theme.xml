@@ -1,0 +1,9 @@
+<resources>
+    <style name="MreTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F5F8FC</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">#146CFF</item>
+    </style>
+    <color name="brand">#0E61ED</color>
+</resources>

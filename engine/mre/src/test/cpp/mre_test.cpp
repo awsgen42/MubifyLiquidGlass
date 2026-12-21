@@ -1,0 +1,173 @@
+// Host test, from mre/:
+// c++ -std=c++20 -O2 src/main/cpp/mre.cpp src/test/cpp/mre_test.cpp -o /tmp/mre-test && /tmp/mre-test
+#include "../../main/cpp/mre.h"
+#include <assert.h>
+#include <stdio.h>
+
+namespace {
+using E = mre::Engine;
+
+float absf(float n) { return n < 0 ? -n : n; }
+bool near(float a, float b, float tolerance = .00001f) { return absf(a - b) <= tolerance; }
+
+struct Driver {
+    E core;
+    int kind;
+    float f[E::kFrameSize + 1];
+    explicit Driver(int type) : kind(type) { core.reset(1, .25f); }
+
+    bool step(float dt, float target, int phase, bool reduced = false) {
+        f[E::kFrameSize] = -1234.f;
+        bool again = core.step(dt, kind, target, phase, reduced, f);
+        assert(f[E::kFrameSize] == -1234.f);
+        for (int i = 0; i < E::kFrameSize; ++i) assert(__builtin_isfinite(f[i]));
+        assert(f[0] >= 0 && f[0] <= (kind == E::Navigation ? 2 : 1));
+        assert(f[1] >= 0 && f[1] <= 1 && f[2] >= 0 && f[2] <= 1);
+        assert(absf(f[3]) <= 1 && absf(f[31]) <= 1);
+        assert(f[4] >= 1 && f[4] <= 1.32f && f[5] >= 1 && f[5] <= 1.31f);
+        assert(f[6] >= 0 && f[6] <= .06f && f[7] >= 0 && f[7] <= 1);
+        assert(f[8] >= 0 && f[8] <= 1);
+        assert(f[9] == 4 && f[10] >= 0 && f[10] <= 15);
+        for (int i = 0; i < E::LayerCount; ++i) assert(f[11 + 5 * i] == i);
+        assert(f[12] == .5f && f[13] == .5f && f[14] == 1 && f[15] == 1);
+        assert(near(f[17], f[19] * .5f));
+        assert(f[23] == .5f);
+        if (kind == E::Slider) {
+            assert(f[6] == 0 && f[19] == f[0] && near(f[22], f[0]));
+            for (int i = 0; i < 4; ++i) assert(f[27 + i] == f[22 + i]);
+        } else {
+            assert(f[19] == 0 && near(f[22], (f[0] + .5f) / 3.f));
+            assert(near(f[24], f[4] / 3) && near(f[25], f[5] * (58.f / 68.f)));
+            // The ink layer stays fixed during expansion.
+            for (int i = 0; i < 4; ++i) assert(f[27 + i] == f[12 + i]);
+        }
+        return again;
+    }
+
+    void settle(float target, int phase) {
+        int frames = 0;
+        while (step(1.f / 120, target, phase)) { ++frames; assert(frames < 144); }
+        assert(!step(1.f / 120, target, phase));
+        assert(f[10] == 0);
+    }
+};
+
+void holdAndRelease() {
+    Driver d(E::Navigation);
+    assert(!d.step(0, 1, E::Release));
+    assert(d.f[10] == 15 && d.f[0] == 1);
+    assert(!d.step(.016f, 1, E::Release) && d.f[10] == 0);
+    assert(d.step(.016f, 1, E::Drag));
+    assert(d.f[2] > d.f[1] && d.f[1] > 0);
+    assert(static_cast<int>(d.f[10]) == 13); // rail, lens and foreground
+    d.settle(1, E::Drag);
+    assert(d.f[4] == 1.25f && d.f[5] == 1.30f && d.f[6] > 0);
+    assert(d.f[25] > 1.10f && d.f[25] < 1.12f);
+    assert(d.f[8] == 0 && d.f[31] == 0);
+    d.settle(1, E::Release);
+    assert(d.f[4] == 1 && d.f[5] == 1 && d.f[6] == 0);
+    d.settle(1.43f, E::Drag);
+    assert(d.f[0] == 1.43f);
+    d.settle(1.43f, E::Release);
+    assert(d.f[0] == 1);
+    d.settle(1.5f, E::Release);
+    assert(d.f[0] == 2);
+}
+
+void pulseAndRetarget() {
+    Driver d(E::Navigation);
+    assert(d.step(0, 2, E::Tap));
+    assert(d.step(.064f, 2, E::Release));
+    assert(d.f[0] > 1 && d.f[0] < 2 && d.f[1] > .7f && d.f[8] > 0 && d.f[31] > 0);
+    const float before = d.f[0], velocity = d.f[3];
+    assert(d.step(0, 0, E::Tap));
+    assert(d.f[0] == before && d.f[3] == velocity);
+    assert(d.step(.030f, 0, E::Release) && d.f[31] < 0);
+    d.settle(0, E::Release);
+    assert(d.f[0] == 0 && d.f[8] == 0);
+    d.step(.03f, 2, E::Tap);
+    d.settle(0, E::Cancel);
+    assert(d.f[0] == 0 && d.f[1] == 0 && d.f[2] == 0);
+}
+
+void sliderMotion() {
+    Driver d(E::Slider);
+    assert(!d.step(0, .25f, E::Release));
+    assert(d.f[0] == .25f && d.f[4] == 1);
+    assert(d.step(.05f, .9f, E::Drag));
+    assert(d.f[0] > .82f && d.f[0] < .9f && d.f[31] > 0);
+    assert(static_cast<int>(d.f[10]) == 14);
+    d.settle(.9f, E::Drag);
+    assert(near(d.f[4], 1.14f) && near(d.f[5], 1.20f));
+    d.step(.016f, .2f, E::Drag);
+    assert(d.f[3] < 0 && d.f[31] < 0);
+    d.settle(.25f, E::Cancel);
+    assert(d.f[0] == .25f && d.f[1] == 0);
+    d.settle(-2, E::Release);
+    assert(d.f[19] == 0);
+    d.settle(9, E::Release);
+    assert(d.f[19] == 1);
+}
+
+void reducedMotionAndReset() {
+    Driver d(E::Navigation);
+    d.step(.05f, 2, E::Tap);
+    assert(!d.step(0, 1.7f, E::Drag, true));
+    assert(d.f[0] == 1.7f && d.f[1] == 0 && d.f[2] == 0);
+    assert(d.f[3] == 0 && d.f[8] == 0 && d.f[31] == 0);
+    assert(!d.step(0, 1.7f, E::Release, true) && d.f[0] == 2);
+    d.core.reset(0, .67f);
+    assert(!d.step(0, 0, E::Release) && d.f[10] == 15 && d.f[0] == 0);
+    d.kind = E::Slider;
+    assert(!d.step(0, .67f, E::Release) && d.f[0] == .67f && d.f[10] == 15);
+}
+
+void timing() {
+    Driver a(E::Navigation), b(E::Navigation), c(E::Navigation);
+    a.step(0, 2, E::Tap); b.step(0, 2, E::Tap); c.step(0, 2, E::Tap);
+    // Compare equal wall time at 60 / 90 / 120 Hz, including the pulse cutoff.
+    for (int i = 0; i < 12; ++i) {
+        for (int j = 0; j < 2; ++j) a.step(1.f / 60, 2, E::Release);
+        for (int j = 0; j < 3; ++j) b.step(1.f / 90, 2, E::Release);
+        for (int j = 0; j < 4; ++j) c.step(1.f / 120, 2, E::Release);
+        for (int k = 0; k < 9; ++k) {
+            assert(near(a.f[k], b.f[k], .0005f));
+            assert(near(a.f[k], c.f[k], .0005f));
+        }
+    }
+    a.core.reset(0, 0); b.core.reset(0, 0);
+    a.step(10.f, 2, E::Tap);
+    b.step(.1f, 2, E::Tap);
+    for (int i = 0; i < 32; ++i) assert(a.f[i] == b.f[i]);
+}
+
+void robustInputs() {
+    Driver d(E::Slider);
+    assert(!d.core.step(.01f, E::Slider, 1, E::Tap, false, nullptr));
+    d.step(-.5f, .9f, E::Drag);
+    assert(d.f[0] == .25f);
+    d.step(__builtin_nanf(""), __builtin_inff(), E::Drag);
+    assert(d.f[0] == .25f);
+    d.step(.02f, __builtin_nanf(""), 99, true);
+    assert(d.f[0] == 0);
+    unsigned seed = 1;
+    for (int i = 0; i < 16000; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        d.kind = (i / 250) % 2;
+        const float target = static_cast<float>(seed % 3000) / 1000.f - .5f;
+        const float dt = static_cast<float>((seed >> 20) % 128) / 1000.f;
+        d.step(dt, target, (seed >> 15) & 3, (i % 29) == 0);
+    }
+}
+} // namespace
+
+int main() {
+    holdAndRelease();
+    pulseAndRetarget();
+    sliderMotion();
+    reducedMotionAndReset();
+    timing();
+    robustInputs();
+    puts("MRE host tests passed (6 groups including 16,000 mixed input frames)");
+    return 0;
+}

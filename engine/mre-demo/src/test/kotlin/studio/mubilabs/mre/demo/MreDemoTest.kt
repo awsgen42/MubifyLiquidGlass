@@ -1,0 +1,117 @@
+package studio.mubilabs.mre.demo
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import java.io.File
+import kotlin.math.roundToInt
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], qualifiers = "w390dp-h844dp-port-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class MreDemoTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    private fun tab(label: String) = ui.onNode(
+        hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
+    )
+
+    @Test fun swipeAndTapSelectOneTabAtATime() {
+        val search = tab("Search").assertIsSelected()
+        val profile = tab("Profile").assertIsNotSelected()
+        val travel = profile.fetchSemanticsNode().boundsInRoot.center -
+            search.fetchSemanticsNode().boundsInRoot.center
+        search.performTouchInput { swipe(center, center + travel, durationMillis = 260) }
+        profile.assertIsSelected()
+        search.assertIsNotSelected()
+        tab("Home").performTouchInput { click(center) }.assertIsSelected()
+        profile.assertIsNotSelected()
+        search.assertIsNotSelected()
+    }
+
+    @Test fun sliderAcceptsTouchAndAccessibilityInputWithMotionReduced() {
+        val slider = ui.onNodeWithContentDescription("Intensity")
+        fun progress() = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(0f..1f, progress().range)
+        assertEquals(.65f, progress().current, .001f)
+        slider.performTouchInput { swipe(center, Offset(width * .85f, center.y)) }
+        assertTrue(progress().current > .8f)
+        val reduce = ui.onNode(
+            (hasText("Reduce motion") or hasContentDescription("Reduce motion")) and
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState)
+        )
+        if (!reduce.isDisplayed()) reduce.performScrollTo()
+        reduce.assertIsOff().performClick().assertIsOn()
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(.25f) }
+        assertEquals(.25f, progress().current, .001f)
+        tab("Profile").performClick().assertIsSelected()
+        reduce.performClick().assertIsOff()
+        assertEquals(.25f, progress().current, .001f)
+    }
+
+    // Save the whole activity for inspection but compare only the navigation band.
+    private fun capture(name: String, centerY: Float): IntArray = ui.runOnIdle {
+        val view = ui.activity.window.decorView
+        val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        try {
+            view.draw(Canvas(image))
+            File("build/mre-$name.png").outputStream().use {
+                check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+            val half = (44f * view.resources.displayMetrics.density).roundToInt()
+            val top = centerY.roundToInt() - half
+            IntArray(image.width * half * 2).also {
+                image.getPixels(it, 0, image.width, 0, top, image.width, half * 2)
+            }
+        } finally {
+            image.recycle()
+        }
+    }
+
+    @Test fun liftRedrawsBothEdgesWithoutMovingHitTargetsAndCancelKeepsSearch() {
+        val search = tab("Search").assertIsDisplayed().assertIsSelected()
+        val bounds = search.fetchSemanticsNode().boundsInWindow
+        val rest = capture("light", bounds.center.y)
+        ui.mainClock.autoAdvance = false
+        try {
+            // Cross touch slop, then return the finger to the center while still held.
+            search.performTouchInput {
+                down(center)
+                moveBy(Offset(width * .21f, 0f))
+                moveTo(center)
+            }
+            ui.mainClock.advanceTimeBy(96)
+            ui.waitForIdle()
+            ui.mainClock.advanceTimeBy(400)
+            val raised = capture("held", bounds.center.y)
+            assertEquals(bounds, search.fetchSemanticsNode().boundsInWindow)
+            val edge = rest.size / 6
+            for (start in listOf(0, rest.size - edge)) {
+                val changed = (start until start + edge).count { rest[it] != raised[it] }
+                assertTrue("No lens movement at edge $start", changed > 30)
+            }
+            search.performTouchInput { cancel() }
+            ui.mainClock.advanceTimeBy(1000)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+        search.assertIsSelected()
+        ui.onNodeWithContentDescription("Switch to dark theme").performClick()
+        ui.onNodeWithContentDescription("Switch to light theme").assertIsDisplayed()
+        val dark = capture("dark", search.fetchSemanticsNode().boundsInWindow.center.y)
+        assertTrue("Theme did not change navigation", rest.indices.count { rest[it] != dark[it] } > rest.size / 4)
+        search.assertIsSelected()
+    }
+}

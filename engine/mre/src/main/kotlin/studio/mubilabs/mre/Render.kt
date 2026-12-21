@@ -1,0 +1,251 @@
+package studio.mubilabs.mre
+
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+// The backend consumes the C++ layer tree in draw order. All geometry below
+// is in dp. Only the final canvas transform depends on screen density.
+private const val RAIL = 11
+private const val FILL = 16
+private const val LENS = 21
+
+private val blue = Color(0xFF1476FF)
+private val shadow = Color(0xFF142134)
+private val white = Color.White
+private val clear = Color.White.copy(alpha = 0f)
+
+// Per-render-thread scratch. Keep no view, context or frame references.
+private class GlassInk {
+    val rail = Path()
+    val strip = Path()
+    val bottom = FloatArray(25)
+    val edge = Stroke(.84f)
+    val hairline = Stroke(.60f)
+    val bevel = Stroke(2.1f)
+    val contact = Stroke(3.8f)
+    val penumbra = Stroke(7.8f)
+    val glint = Stroke(1.45f, cap = StrokeCap.Round)
+    val light = Brush.verticalGradient(
+        0f to white.copy(.89f), 1f to white.copy(.62f), startY = -34f, endY = 34f
+    )
+    val night = Brush.verticalGradient(
+        0f to Color(0xB6363C4A), 1f to Color(0xAC252B38), startY = -34f, endY = 34f
+    )
+    // Local meniscus reflection falls to zero before the clear center.
+    val lip = Brush.verticalGradient(
+        0f to white.copy(.68f), .18f to white.copy(.24f), 1f to clear, startY = 0f, endY = 12f
+    )
+    val capX = FloatArray(17) { cos(it * Math.PI / 32).toFloat() }
+    val capY = FloatArray(17) { sin(it * Math.PI / 32).toFloat() }
+}
+
+private val inkCache = object : ThreadLocal<GlassInk>() {
+    override fun initialValue() = GlassInk()
+}
+
+// A local contraction, smooth through the two shoulders and the end stops.
+// The second term models the rail edge seen through the raised lens.
+private fun shoulder(x: Float, lensX: Float, half: Float, waist: Float, bend: Float): Float {
+    val dx = abs(x - lensX)
+    val t = dx / (half + 28f)
+    val q = (1f - t * t).coerceAtLeast(0f)
+    val bevel = ((dx - (half - 25f).coerceAtLeast(0f)) / 18f).coerceIn(0f, 1f)
+    return waist*q*q*q + bend*(1f - bevel*bevel*(3f - 2f*bevel))
+}
+
+internal fun DrawScope.drawMreNav(frame: FloatArray, dark: Boolean) {
+    val d = density
+    val width = size.width / d
+    if (width < 30f || frame[LENS + 3] <= 0f) return
+    val ink = inkCache.get()!!
+    val inner = width - 10f
+    val railHalf = 34f * frame[RAIL + 4]
+    val half = (inner * frame[LENS + 3] * .5f).coerceAtMost(width*.5f - 2f)
+    val height = 68f * frame[LENS + 4]
+    val lensX = (5f + inner * frame[LENS + 1]).coerceIn(half + 2f, width - half - 2f)
+    val waist = 2f * railHalf * frame[6]
+    val bend = (height - railHalf*2f).coerceIn(0f, 8f) * .29f * frame[7]
+    val rail = ink.rail
+    val r = minOf(railHalf, width * .5f)
+    val steps = ((width - r*2f) / 3f).toInt().coerceIn(1, 180)
+    val end = steps + 32
+    rail.reset()
+    // Sample the end caps by angle so the contour remains smooth at x=0.
+    for (side in 0..1) {
+        for (j in 0..end) {
+            val i = if (side == 0) j else end - j
+            val x: Float
+            val y: Float
+            when {
+                i < 16 -> { x = r*(1f - ink.capX[i]); y = railHalf*ink.capY[i] }
+                i > end - 16 -> {
+                    x = width - r*(1f - ink.capX[end-i])
+                    y = railHalf*ink.capY[end-i]
+                }
+                else -> { x = r + (width - r*2f)*(i-16)/steps; y = railHalf }
+            }
+            val warped = y*(1f - shoulder(x, lensX, half, waist, bend)/railHalf)
+            if (i == 0 && side == 0) rail.moveTo(0f, 0f)
+            else rail.lineTo(x, if (side == 0) -warped else warped)
+        }
+    }
+    rail.close()
+    translate(top = center.y) {
+        scale(d, d, pivot = Offset.Zero) {
+            translate(top = 1.2f) {
+                drawPath(rail, shadow, alpha = .038f, style = ink.contact)
+            }
+            drawPath(rail, if (dark) ink.night else ink.light)
+            drawPath(rail, if (dark) white else shadow, alpha = .17f, style = ink.edge)
+            translate(top = -.55f) {
+                drawPath(rail, white, alpha = if (dark) .23f else .68f, style = ink.hairline)
+            }
+            translate(lensX, (frame[LENS + 2] - .5f) * 68f) {
+                lens(ink, half, height * .5f, frame, dark, nav = true)
+            }
+        }
+    }
+}
+
+// Project both boundaries of the rail through the glass. Parameterizing
+// only its intersection with the lens keeps sample count independent of
+// display resolution. The two outer segments remain straight at all times.
+private fun DrawScope.strip(
+    ink: GlassInk, start: Float, end: Float, x: Float, half: Float,
+    power: Float, velocity: Float, color: Color
+) {
+    val a = maxOf(start, x - half)
+    val b = minOf(end, x + half)
+    val path = ink.strip
+    val base = 3.15f
+    if (b <= a) {
+        drawLine(color, Offset(start, 0f), Offset(end, 0f), 2f*base, cap = StrokeCap.Round)
+        return
+    }
+    path.reset()
+    if (start < a) path.moveTo(start, -base)
+    var firstR = base
+    var lastR = base
+    for (i in 0..24) {
+        val sx = a + (b-a)*(i/24f)
+        val t = ((sx-x)/half).coerceIn(-1f, 1f)
+        // Cosine ratio at the air/glass boundary (index 1.5).
+        val q = 1f-t*t
+        val gain = power*q*q / sqrt(1f + (5f/9f)*t*t)
+        val radius = base*(1f + gain*(.52f - .8f*t*t))
+        val shift = -gain*(1.15f + 3.8f*t*velocity)
+        if (i == 0) firstR = radius
+        if (i == 24) lastR = radius
+        ink.bottom[i] = shift + radius
+        if (i == 0 && a == start) path.moveTo(sx, shift-radius)
+        else path.lineTo(sx, shift-radius)
+    }
+    if (b < end) {
+        lastR = base
+        path.lineTo(end, -base)
+    }
+    val y = ink.bottom[24]
+    val right = end + 1.33333f*lastR
+    path.cubicTo(right, y - 2f*lastR, right, y, end, y)
+    for (i in 24 downTo 0) path.lineTo(a + (b-a)*(i/24f), ink.bottom[i])
+    if (a > start) {
+        firstR = base
+        path.lineTo(start, base)
+    }
+    val bottom = ink.bottom[0]
+    val left = start - 1.33333f*firstR
+    path.cubicTo(left, bottom, left, bottom-2f*firstR, start, bottom-2f*firstR)
+    path.close()
+    drawPath(path, color)
+}
+
+internal fun DrawScope.drawMreSlider(frame: FloatArray, dark: Boolean) {
+    val d = density
+    val travel = size.width/d - 72f
+    if (travel <= 0f || frame[LENS + 3] <= 0f) return
+    val ink = inkCache.get()!!
+    val x = frame[LENS + 1]*travel
+    val half = 27f*frame[LENS + 3]
+    val power = frame[7]
+    translate(left = d * 36f, top = center.y) {
+        scale(d, d, pivot = Offset.Zero) {
+            strip(ink, 0f, travel, x, half, power, frame[3],
+                if (dark) Color.White.copy(.25f) else shadow.copy(.16f))
+            if (frame[FILL + 3] > 0f) {
+                strip(ink, 0f, travel * frame[FILL + 3], x, half, power, frame[3], blue)
+            }
+            translate(x, (frame[LENS + 2] - .5f)*36f - frame[2]*1.65f) {
+                lens(ink, half, 18f * frame[LENS + 4], frame, dark, nav = false)
+            }
+        }
+    }
+}
+
+// The transparent center is never painted. The lips, reflected arcs and
+// contact shadow are independent of the transmitted content underneath.
+private fun DrawScope.lens(
+    ink: GlassInk, half: Float, h: Float, frame: FloatArray, dark: Boolean, nav: Boolean
+) {
+    val r = minOf(half, h)
+    val top = Offset(-half, -h)
+    val dimensions = Size(2f*half, 2f*h)
+    val curve = CornerRadius(r)
+    val lift = frame[2].coerceIn(0f, 1f)
+    val gleam = frame[31].coerceIn(-1f, 1f)
+    val reflection = if (dark) .64f else .93f
+    val shade = if (dark) Color.Black else shadow
+    translate(top = (if (nav) 1.1f else 2f) + lift*1.4f) {
+        drawRoundRect(shade, top, dimensions, curve, alpha = .032f, style = ink.penumbra)
+        drawRoundRect(shade, top, dimensions, curve, alpha = .049f, style = ink.contact)
+    }
+    drawRoundRect(shade, top, dimensions, curve, alpha = if (dark) .54f else .31f, style = ink.bevel)
+    drawRoundRect(white, top, dimensions, curve, alpha = reflection, style = ink.edge)
+
+    val inset = 1.25f
+    val inner = Offset(-half + inset, -h + inset)
+    val innerSize = Size(dimensions.width - inset*2f, dimensions.height - inset*2f)
+    val innerR = CornerRadius(r - inset)
+    for (side in 0..1) {
+        val direction = if (side == 0) 1f else -1f
+        scale(1f, direction, pivot = Offset.Zero) {
+            translate(top = -h + inset) {
+                drawRoundRect(ink.lip, Offset(inner.x, 0f), innerSize, innerR,
+                    alpha = reflection * (if (side == 0) .80f else .37f))
+            }
+            val span = (half - r*.64f).coerceAtLeast(3f)
+            val offset = gleam*direction*3f
+            val y = -h + 2.5f
+            drawLine(shade, Offset(offset - span, y), Offset(offset + span, y),
+                2.5f, cap = StrokeCap.Round, alpha = .042f + .048f*lift)
+            drawLine(white, Offset(offset - span, y+1.1f), Offset(offset + span, y+1.1f),
+                .92f, cap = StrokeCap.Round, alpha = reflection*(.54f+.28f*lift))
+        }
+        val diameter = 2f*(r - inset)
+        val arc = Offset(if (side == 0) inner.x else half - inset - diameter, -diameter*.5f)
+        val arcSize = Size(diameter, diameter)
+        val angle = (if (side == 0) 197f else 12f) + 9f * gleam
+        drawArc(white, angle, 42f + 14f*lift, false, arc, arcSize,
+            alpha = .74f + .24f*lift, style = ink.glint)
+        val prism = (frame[8] * (abs(frame[3])*4f).coerceAtMost(1f)).coerceIn(0f, 1f)
+        if (prism > .002f) {
+            val start = if (side == 0) 150f else -30f
+            val first = if (direction * frame[3] > 0f) Color(0xFFF68CAC) else Color(0xFF77DFFF)
+            val last = if (direction * frame[3] > 0f) Color(0xFF77DFFF) else Color(0xFFF68CAC)
+            drawArc(first, start, 28f, false, arc, arcSize, alpha = .77f*prism, style = ink.glint)
+            drawArc(last, start + 28f, 30f, false, arc, arcSize, alpha = .77f*prism, style = ink.glint)
+        }
+    }
+}
