@@ -1,0 +1,166 @@
+{
+  "formatVersion": "1.1",
+  "component": {
+    "group": "studio.mubilabs",
+    "module": "liquidglass",
+    "version": "0.22.0",
+    "attributes": {
+      "org.gradle.status": "release"
+    }
+  },
+  "createdBy": {
+    "gradle": {
+      "version": "8.10.2"
+    }
+  },
+  "variants": [
+    {
+      "name": "releaseVariantReleaseApiPublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-api"
+      },
+      "dependencies": [
+        {
+          "group": "androidx.compose.runtime",
+          "module": "runtime",
+          "version": {
+            "requires": "1.7.6"
+          }
+        },
+        {
+          "group": "androidx.compose.ui",
+          "module": "ui",
+          "version": {
+            "requires": "1.7.6"
+          }
+        },
+        {
+          "group": "androidx.compose.foundation",
+          "module": "foundation",
+          "version": {
+            "requires": "1.7.6"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.1.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "liquidglass-0.22.0.aar",
+          "url": "liquidglass-0.22.0.aar",
+          "size": 552888,
+          "sha512": "b70899b3dba49f534005c3676e3c16d432c3ab6933bc1ce7bbc5670c200ce6571cbbc0c49841be28ea6ad0f9adfdc1b8e75d83d933e8ba220e04e7aef8fba66e",
+          "sha256": "e40b51edb1af3e4905ebb5f224c8506a81e1022ea2fe75d730fbc23457974532",
+          "sha1": "77b8df8a38b3c72543d18a38aad002b82acedd67",
+          "md5": "6455bcdc4cefd12158591458426a3269"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseRuntimePublication",
+      "attributes": {
+        "org.gradle.category": "library",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.libraryelements": "aar",
+        "org.gradle.usage": "java-runtime"
+      },
+      "dependencies": [
+        {
+          "group": "androidx.compose.animation",
+          "module": "animation-core",
+          "version": {
+            "requires": "1.7.6"
+          }
+        },
+        {
+          "group": "androidx.lifecycle",
+          "module": "lifecycle-runtime-compose",
+          "version": {
+            "requires": "2.8.3"
+          }
+        },
+        {
+          "group": "androidx.activity",
+          "module": "activity-compose",
+          "version": {
+            "requires": "1.9.3"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlinx",
+          "module": "kotlinx-coroutines-android",
+          "version": {
+            "requires": "1.7.3"
+          }
+        },
+        {
+          "group": "androidx.compose.runtime",
+          "module": "runtime",
+          "version": {
+            "requires": "1.7.6"
+          }
+        },
+        {
+          "group": "androidx.compose.ui",
+          "module": "ui",
+          "version": {
+            "requires": "1.7.6"
+          }
+        },
+        {
+          "group": "androidx.compose.foundation",
+          "module": "foundation",
+          "version": {
+            "requires": "1.7.6"
+          }
+        },
+        {
+          "group": "org.jetbrains.kotlin",
+          "module": "kotlin-stdlib",
+          "version": {
+            "requires": "2.1.0"
+          }
+        }
+      ],
+      "files": [
+        {
+          "name": "liquidglass-0.22.0.aar",
+          "url": "liquidglass-0.22.0.aar",
+          "size": 552888,
+          "sha512": "b70899b3dba49f534005c3676e3c16d432c3ab6933bc1ce7bbc5670c200ce6571cbbc0c49841be28ea6ad0f9adfdc1b8e75d83d933e8ba220e04e7aef8fba66e",
+          "sha256": "e40b51edb1af3e4905ebb5f224c8506a81e1022ea2fe75d730fbc23457974532",
+          "sha1": "77b8df8a38b3c72543d18a38aad002b82acedd67",
+          "md5": "6455bcdc4cefd12158591458426a3269"
+        }
+      ]
+    },
+    {
+      "name": "releaseVariantReleaseSourcePublication",
+      "attributes": {
+        "org.gradle.category": "documentation",
+        "org.gradle.dependency.bundling": "external",
+        "org.gradle.docstype": "sources",
+        "org.gradle.usage": "java-runtime"
+      },
+      "files": [
+        {
+          "name": "liquidglass-0.22.0-sources.jar",
+          "url": "liquidglass-0.22.0-sources.jar",
+          "size": 86153,
+          "sha512": "57dca2dcd7b400c15390e6a160d6514a8d139d7c4e4cb1ef9f6fc0ff4d37687b6aeecfa0a901a95aa8c71b37d77dec630961661f60abc4e484d99f77e7c6a06b",
+          "sha256": "791fee85630283fbb84256b40fd275c227aaf6b8cb4a329e1be66fda7e3eb6b3",
+          "sha1": "86dc182f350382a21396907c413424ff3acabc32",
+          "md5": "86237c78924a5947a1d9dc48b604b7f6"
+        }
+      ]
+    }
+  ]
+}
