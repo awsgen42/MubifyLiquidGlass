@@ -12,12 +12,19 @@ pluginManagement {
 }
 rootProject.name = 'Eclipse'
 
+def useSource = providers.gradleProperty('useSource').isPresent()
+def usePublished = providers.gradleProperty('usePublished').isPresent()
+if (useSource && usePublished) throw new GradleException('Choose either useSource or usePublished.')
+def glassRepository = usePublished
+        ? 'https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/maven'
+        : '../liquidglass/build/maven'
+
 dependencyResolutionManagement {
     repositories {
         // Resolve the exact version produced here, never a similarly named public module.
         exclusiveContent {
             forRepository {
-                maven { url = uri('../liquidglass/build/maven') }
+                maven { url = uri(glassRepository) }
             }
             filter { includeModule('studio.mubilabs', 'liquidglass') }
         }
@@ -26,7 +33,7 @@ dependencyResolutionManagement {
     }
 }
 
-// This second integration path does not read the staged Maven files.
-if (providers.gradleProperty('useSource').isPresent()) {
+// Composite build substitution takes the library straight from the checkout.
+if (useSource) {
     includeBuild('..')
 }

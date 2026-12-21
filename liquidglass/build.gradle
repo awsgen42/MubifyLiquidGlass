@@ -6,7 +6,7 @@ plugins {
 }
 
 group = 'studio.mubilabs'
-version = '0.21.0'
+version = '0.21.1'
 
 android {
     namespace 'studio.mubilabs.glass.live'
@@ -37,6 +37,21 @@ dependencies {
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
 
+// Ship the notice under a module-specific path to avoid collisions in host apps.
+def licenseFile = rootProject.file('LICENSE')
+def noticeDir = layout.buildDirectory.dir('generated/notice')
+def stageLicense = tasks.register('stageLicense', Sync) {
+    from(licenseFile) { into 'META-INF/studio.mubilabs.liquidglass' }
+    into noticeDir
+}
+android.sourceSets.main.resources.srcDir(noticeDir)
+tasks.named('preBuild').configure { dependsOn stageLicense }
+tasks.withType(Jar).matching { it.name == 'sourceReleaseJar' }.configureEach {
+    dependsOn stageLicense
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(licenseFile) { into 'META-INF/studio.mubilabs.liquidglass' }
+}
+
 // Keep the AAR, sources and module metadata together. The consumer example
 // resolves this directory as a Maven repository in an independent Gradle build.
 def stagingDirectory = layout.buildDirectory.dir('maven')
@@ -55,6 +70,13 @@ publishing {
                 name = 'Mubify Liquid Glass'
                 description = 'Live glass surfaces, controls and navigation for Android Jetpack Compose.'
                 url = 'https://github.com/awsgen42/MubifyLiquidGlass'
+                licenses {
+                    license {
+                        name = 'MIT License'
+                        url = 'https://opensource.org/license/mit/'
+                        distribution = 'repo'
+                    }
+                }
                 scm {
                     url = 'https://github.com/awsgen42/MubifyLiquidGlass'
                     connection = 'scm:git:https://github.com/awsgen42/MubifyLiquidGlass.git'
@@ -69,6 +91,7 @@ tasks.register('bundleMaven', Zip) {
     description = 'Build a portable Maven repository for use without a package server.'
     dependsOn 'publishReleasePublicationToStagingRepository'
     from(stagingDirectory) { include "studio/mubilabs/liquidglass/${project.version}/**" }
+    from(licenseFile)
     archiveBaseName = 'mubify-liquidglass-maven'
     destinationDirectory = layout.buildDirectory.dir('distributions')
     preserveFileTimestamps = false
