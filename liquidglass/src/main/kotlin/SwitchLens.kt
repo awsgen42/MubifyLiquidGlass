@@ -29,7 +29,7 @@ internal fun switchRay(
     val y = dy / halfH
     val q = x*x+y*y
     val power = refraction.coerceAtMost(1f)
-    val central = 1f / (1f + 3.6f*q)
+    val central = thumbCosineRatio(q) / (1f + 2.8f*q)
     val scale = 1f + power * (.50f * central - .337f)
     val drag = power * flow * halfW * (.07f + .085f * central)
     val rise = power * halfH * (.085f * lift + .058f * flow * x / (1f+q))
@@ -96,7 +96,6 @@ internal class SwitchLens(
     private val thread = Stroke(.70f*u,cap=StrokeCap.Round)
     private val contact = Stroke(1.82f*u)
     private val near = Stroke(3.45f*u)
-    private val halo = Stroke(4.28f*u)
     private val focus = Stroke(1.55f*u)
     private val boundary = Path()
     private val image = Path()
@@ -107,11 +106,6 @@ internal class SwitchLens(
     private val on = if (dark) Color(0xFF2AD772) else Color(0xFF22C465)
     private val height = rail.diameter*heightScale
     private val spectrum = if (solid) null else ThumbCaustics(u,height*.5f)
-    private val shell = Brush.verticalGradient(
-        0f to white.copy(.61f), .19f to white.copy(.23f), .40f to white.copy(.036f),
-        .63f to white.copy(.012f), .85f to shade.copy(.054f), 1f to white.copy(.32f),
-        startY=0f,endY=height
-    )
     private val gloss = Brush.linearGradient(
         0f to white, .36f to white.copy(.85f), .56f to white.copy(.19f),
         .78f to white.copy(.87f),1f to white, start=Offset.Zero,end=Offset(height,height)
@@ -171,10 +165,8 @@ internal class SwitchLens(
                 clipPath(boundary,ClipOp.Difference) {
                     translate(-x,-y) { base(color) }
                     translate(top=(.55f+.83f*lift)*u) {
-                        drawPath(boundary,shade,.041f,halo)
                         drawPath(boundary,shade,.064f,near)
                         drawPath(boundary,shade,.10f,contact)
-                        drawPath(boundary,shade,.13f)
                     }
                     drawPath(boundary,shade,if(dark) .49f else .18f,contact)
                 }
@@ -185,15 +177,13 @@ internal class SwitchLens(
                     val centerOffset = Offset(rail.width*.5f - x - w,0f)
                     source.map(image,w,h,centerOffset,refraction,flow,lift)
                     val haze = blur/u
-                    val transmission = (.60f+.21f*lift-.18f*tint)/(1f+.105f*haze)
+                    val transmission = (.84f+.12f*lift-.10f*tint)/(1f+.105f*haze)
                     clipPath(boundary) {
-                        drawPath(boundary,white,if (dark) .115f else .16f)
                         drawPath(image,color,transmission)
-                        drawPath(image,color,transmission*.35f,soft)
-                        drawPath(image,white,(.33f+.22f*lift)*refraction/(1f+.52f*haze),soft)
-                        drawPath(boundary,shell,if (dark) .57f else .92f)
+                        if (blur>0f) drawPath(image,color,transmission*.35f,soft)
+                        if (refraction>0f) drawPath(image,white,(.33f+.22f*lift)*refraction/(1f+.52f*haze),soft)
                         drawPath(boundary,white,if (dark) .15f else .36f,near)
-                        drawPath(boundary,shade,.13f,contact)
+                        drawPath(boundary,shade,.085f,contact)
                         crescents(w,h,flow,lift)
                     }
                     drawPath(boundary,gloss,if (dark) .82f else 1f,fine)

@@ -3,6 +3,7 @@ package studio.mubilabs.glass.live
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class NavImpactTest {
     @Test fun oneFrameTapExpandsThenSettlesAcrossRefreshRates() {
@@ -53,6 +54,28 @@ class NavImpactTest {
         assertEquals(0f, pulse.value, 0f)
     }
 
+    @Test fun heldCentreTabStretchesBeyondBothEdgesWithOnlyAShallowInwardRail() {
+        for (density in listOf(1f, 1.5f, 2f, 2.625f, 3f, 4f)) {
+            val pad = (5f*density).roundToInt()
+            val height = (56f*density).roundToInt()
+            val rail = height + 2*pad
+            val strip = NavGeometry((300f*density).roundToInt(), height, 3)
+            for (speed in listOf(0f, .14f)) {
+                val w = strip.bubbleWidth(navSpan(speed,.72f))
+                val inset = strip.verticalInset(1f,
+                    (navBulge(speed,.72f,rail/density)*density).roundToInt(),w,
+                    (16f*density).roundToInt())
+                val fullHeight = height + 2*inset
+                assertTrue(w.toFloat()/strip.width in 1.24f..1.27f)
+                assertTrue(fullHeight.toFloat()/rail in 1.09f..1.13f)
+                assertEquals(fullHeight-rail,2*(inset-pad))
+                val shape=NavWaist.follow(w*.5f,w*.5f,rail.toFloat(),density,.72f,DefaultStretch)
+                assertTrue(shape.inset/density in 1.5f..1.65f)
+                assertTrue(shape.pull(0f)/density < .5f)
+            }
+        }
+    }
+
     @Test fun widthStaysInTrackWhileBothVerticalEdgesCanRise() {
         val strip = NavGeometry(711, 112, 3)
         for (speed in -2..11) for (impact in -2..11) {
@@ -68,9 +91,9 @@ class NavImpactTest {
             }
         }
         assertEquals(0f, navBulge(0f, 0f), 0f)
-        assertEquals(12f, navBulge(1f, 0f), .001f)
-        assertTrue(navBulge(0f, .72f) > 9f)
-        assertEquals(12f, navBulge(1f, 1f), .001f)
+        assertEquals(9.62f, navBulge(1f, 0f), .001f)
+        assertTrue(navBulge(0f, .72f) in 8.5f..8.7f)
+        assertEquals(9.62f, navBulge(1f, 1f), .001f)
     }
 
     @Test fun bothEdgesClearTheFiveDpInsetThenReturnToZero() {
@@ -81,7 +104,7 @@ class NavImpactTest {
             repeat(hz) { i ->
                 pulse.advance(i==0, false, dt, 1f)
                 val rise = navBulge(0f, pulse.value)
-                if (rise > 9f) visible++
+                if (rise > 8f) visible++
                 assertTrue(rise in -1.4f..12f)
             }
             assertTrue("Too brief at $hz Hz", visible >= hz/30)
@@ -95,8 +118,8 @@ class NavImpactTest {
             for (i in 0 until 100) {
                 val current = navBulge(i/100f,press)
                 val next = navBulge((i+1)/100f,press)
-                assertTrue(next >= current-.00001f && next-current < .17f)
-                assertTrue(next <= 12f)
+                assertTrue(next >= current-.00001f && next-current < .18f)
+                assertTrue(next <= 9.621f)
             }
         }
     }

@@ -50,8 +50,10 @@ half4 main(float2 xy) {
     float spread = (0.78 + 0.27 * lens) * optical.x * optical.z;
     float2 delta = ray * spread;
     if (dot(delta,delta) < 0.001) return g;
-    half4 a = mix(ink.eval(center + delta),ink.eval(center + 0.55*delta),0.24);
-    half4 b = mix(ink.eval(center - delta),ink.eval(center - 0.55*delta),0.24);
+    // Keep the centroid of the former two-tap wings (0.76 + 0.24*0.55).
+    // The moving fringe now uses three texture lookups including green.
+    half4 a = ink.eval(center + 0.892*delta);
+    half4 b = ink.eval(center - 0.892*delta);
     // Preserve premultiplied alpha. The missing part of each sample is
     // transparent. Estimate its neutral backing only at the colored fringe.
     float3 coverage = float3(a.a, g.a, b.a);

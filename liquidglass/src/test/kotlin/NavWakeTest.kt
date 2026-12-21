@@ -5,7 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NavWakeTest {
-    @Test fun trailingGlassCatchesUpWithoutDisplacingTheLeadingEdge() {
+    @Test fun trailingGlassFollowsTheFingerWithoutPullingTheLensOffCentre() {
         val slot = NavGeometry(500, 56, 5)
         val drift = NavWake(1f)
         val dt = 16_666_667L
@@ -14,8 +14,9 @@ class NavWakeTest {
         val x = slot.x(2f, false, width, drift.wake)
         assertTrue(drift.wake > .8f)
         assertTrue(width in 121..130)
-        assertTrue("Trailing edge must lag", x < 184)
-        assertTrue("Leading edge must stay near the finger", x + width in 300..307)
+        val lag = 250f - (x + width*.5f)
+        assertTrue("The centre should trail by less than 3% of a tab", lag in .5f..3f)
+        assertTrue("Both sides stretch around the tab", x<200 && x+width>300)
         assertEquals(500 - width - x, slot.x(2f, true, width, drift.wake))
         repeat(90) { drift.advance(2f, 0f, dt, 1f) }
         assertTrue(drift.settled(2f,0f))

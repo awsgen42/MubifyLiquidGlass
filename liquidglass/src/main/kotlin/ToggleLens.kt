@@ -72,12 +72,10 @@ private class ToggleRim(val u: Float, val dark: Boolean) {
         val depth = inset + u*(.53f+refraction*(.71f+.85f*abs(travel)))
         val diameter = side-2f*depth
         val arc = Size(diameter,diameter)
-        val offset = refraction*travel*29f
+        val offset = refraction*travel*29f*thumbCosineRatio(travel*travel)
         val end = Offset(size.width-diameter-depth,size.height-diameter-depth)
         val start = Offset(depth,depth)
         val sweep = 46f + 19f*lift + 7f*press
-        if (!dark) drawArc(Color.Black,204f+offset,sweep,false,
-            start+Offset(0f,.53f*u),arc,.084f,style=highlight)
         drawArc(pearl,204f+offset,sweep,false,start,arc,.73f+.25f*press,style=highlight)
         drawArc(pearl,24f+offset,sweep*.9f,false,end,arc,.65f+.29f*lift,style=hairline)
         if (focused) {

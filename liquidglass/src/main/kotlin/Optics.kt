@@ -52,11 +52,24 @@ float meniscus(float t) {
     float k = 1.0 - t;
     return k*k*k*(1.0+3.0*t);
 }
-// Schlick-inspired grazing reflection for a rounded dielectric surface.
-// This is a bounded 2D material approximation, not a full ray tracer.
-float grazingReflection(float t) {
-    float c = 1.0 - clamp(t,0.0,1.0);
-    return c*c*c*c*c;
+// A finite optical thickness projects the front-surface ray onto the
+// captured plane. For slope s = tan(i), Snell gives tan(t) = s/k where
+// k^2 = n^2 + (n^2 - 1)*s^2. Return tan(i-t), Schlick reflectance and
+// the local sensitivity of the bent ray to the index of refraction.
+// All three channels share the same normal, square root and reciprocal.
+float3 glassRay(float slope) {
+    const float ior = 1.50;
+    const float ratio = (ior-1.0)/(ior+1.0);
+    float s2 = slope*slope;
+    float k = sqrt(ior*ior + (ior*ior - 1.0)*s2);
+    float inv = 1.0 / (k+s2);
+    float ray = slope*(k-1.0)*inv;
+    float grazing = 1.0 - inversesqrt(1.0+s2);
+    float g2 = grazing*grazing;
+    float reflection = mix(ratio*ratio,1.0,g2*g2*grazing);
+    float a = (1.0+s2)*inv;
+    float dispersion = slope*ior*a*a/k;
+    return float3(ray,reflection,dispersion);
 }
 
 half4 main(float2 xy) {
@@ -64,6 +77,13 @@ half4 main(float2 xy) {
     float2 p = xy - geom.w - h;
     float r = min(geom.z, min(h.x, h.y));
     float2 q = abs(p) - h + r;
+    bool control = navigation > 0.5 && liquid.x < 0.5;
+    float width = max(1.0, min(9.0 * look.x, r * 0.46));
+    // Skip distance/normal evaluation in the central cross of a plain
+    // rounded plate. A deformed rim still needs the precise inverse map.
+    if (control && contour.y < 0.001 && waist.z <= 0.001 &&
+        min(q.x,q.y) <= 0.0 && max(q.x,q.y) <= r-width)
+        return scene.eval(xy);
     float2 corner = max(q, float2(0.0));
     float reach = length(corner);
     float depth = -(reach + min(max(q.x, q.y), 0.0) - r);
@@ -72,8 +92,7 @@ half4 main(float2 xy) {
     // Clear controls sample the scene once, without changing its colour or
     // coordinates in the interior. Any chosen nav blur is applied to the
     // backdrop before this stage and never to the edge reflections.
-    if (navigation > 0.5 && liquid.x < 0.5) {
-        float width = max(1.0, min(9.0 * look.x, r * 0.46));
+    if (control) {
         // The inner lip follows the very same lobes and cubic waist used
         // to clip the moving capsule. A round filter under a curved clip
         // leaves the bright band suspended inside the glass on reversal.
@@ -147,14 +166,13 @@ half4 main(float2 xy) {
         float flow = tab ? clamp(liquid.y, -1.0, 1.0) : 0.0;
         float facing = pressed ? clamp(dot(n,prism),-1.0,1.0) * refraction : n.x * flow;
 
-        // A rounded meniscus eases out of the outer lip, compresses the
-        // backdrop near one third of the bevel, then joins the clear face
-        // with zero slope and curvature. Max slope is 16/9, so the green
-        // ray cannot fold even on the leading shoulder at full strength.
+        // The variable slope is zero at the clear face. Limit the
+        // projection distance to preserve a monotonic ray map on a swipe.
         float inner = 1.0 - t;
-        float edge = meniscus(t);
+        float3 ray = glassRay(1.25 * meniscus(t));
+        float thickness = width * (1.34 + 0.14*facing);
         float focus = 6.75 * t * inner * inner;
-        float2 uv = xy - n * (width * look.y * refraction * (0.49 + 0.058*facing) * edge * (1.0 + 0.045*focus));
+        float2 uv = xy - n * (thickness * ray.x * look.y * refraction);
         float3 rgb = float3(scene.eval(uv).rgb);
         if ((tab || pressed) && refraction > 0.0 && dot(prism,prism) > 0.000001) {
             // Project the travel onto the curved face. The normal component
@@ -166,7 +184,7 @@ half4 main(float2 xy) {
             float visibility = axisDot*axisDot;
             float spread = (1.0 - smoothstep(0.18,1.0,t)) * visibility;
             float2 angle = 0.60*travel + 0.40*axisDot*n;
-            float span = (pressed ? 1.30 : 1.95) + 0.40*focus;
+            float span = (pressed ? 1.24 : 1.87) + 0.35*focus + 0.28*ray.z;
             float2 split = angle * (power*look.x*span*spread*refraction);
             if (dot(split,split)>0.0001)
                 rgb = dispersed(uv,rgb,split,smoothstep(0.0,0.36,power));
@@ -181,8 +199,8 @@ half4 main(float2 xy) {
         float wave = 1.0-smoothstep(0.0,1.30,abs(d-1.95));
         float lead = max(0.0,facing) * smoothstep(0.0,0.20,facing);
         float caustic = 1.0-smoothstep(0.0,0.14,abs(t-(0.29+0.058*facing)));
-        float fresnel = grazingReflection(t);
-        float highlight = (0.055 + 0.47*arc + 0.065*fresnel)*line + 0.34*lead*wave;
+        float fresnel = ray.y;
+        float highlight = (0.028 + 0.41*arc + 1.42*fresnel)*line + 0.30*lead*wave;
         highlight += caustic * focus * (0.035 + 0.12*arc + 0.085*lead);
         // A broader reflected lobe glides continuously past the narrower
         // inner caustic. The source stays neutral when the backdrop is flat.
@@ -204,15 +222,15 @@ half4 main(float2 xy) {
     float rim = 0.0;
     float shade = 0.0;
     float2 split = float2(0.0);
-    float3 spectral = float3(0.0);
-    float energy = 0.0;
+
     if (u < 1.0) {
         float2 axis = q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0);
         float2 n = sign(p) * (reach > 0.001 ? corner / max(reach, 0.001) : axis);
         // Preserve centre magnification up to the narrow refracting edge.
         // The distance mapping stays monotone on ordinary controls.
-        float bend = band * 0.50 * look.y;
-        point += (p * optical.z * 0.38 - n * bend) * falloff * (1.0 + 0.12*u*(1.0-u));
+        float3 ray = glassRay(1.25 * falloff);
+        float bend = band * 1.37 * ray.x * look.y;
+        point += p * (optical.z * 0.38 * falloff) - n * bend;
         float incidence = dot(n, optical.xy);
         float a = max(incidence, 0.0);
         float b = max(-incidence, 0.0);
@@ -222,7 +240,7 @@ half4 main(float2 xy) {
         float reverse = 1.0 - smoothstep(0.0, 1.30, abs(d - 3.1));
         float outline = 1.0 - smoothstep(0.02, 0.72, d);
         shade = (outline * 0.23 + reverse * 0.078) * look.y;
-        rim = look.y * (line * (0.09 + glint * 0.70 + 0.06*grazingReflection(u)) + falloff * glint * 0.115);
+        rim = look.y * (line * (0.065 + glint * 0.66 + 1.32*ray.y) + falloff * glint * 0.115);
         if (liquid.x > 0.5) {
             // A second curved surface bends the sampled backdrop back toward
             // the inner lip. No dispersion enters the central text area.
@@ -239,9 +257,6 @@ half4 main(float2 xy) {
             float power = length(prism);
             float2 travel = prism / max(power, 0.001);
             float face = dot(n, travel);
-            float tangent = dot(float2(-n.y, n.x), travel);
-            float lead = max(face, 0.0);
-            float tail = max(-face, 0.0);
             float edge = 1.0 - smoothstep(0.09, panel ? 0.57 : 0.80, u);
             // Red and blue rays sample opposite sides of the green ray.
             // Shape the moving shoulder while keeping the center stable.
@@ -251,23 +266,15 @@ half4 main(float2 xy) {
             float material = panel ? 0.54 : 1.0;
             point -= travel * (1.28 * look.x * power * shoulder * abs(face) * look.y * material);
             float2 dispersion = 0.72 * n * face + 0.28 * travel;
-            split = dispersion * ((2.82 + 0.33 * shoulder) * look.x * extent * material);
-            // A small highlight from the virtual point light remains visible
-            // even over a uniform background with no detail to refract.
-            float angle = 0.50 + 0.48 * tangent + 0.07 * (d - 3.0);
-            float3 t = (float3(angle) - float3(0.20, 0.50, 0.82)) * 3.2;
-            float3 bandShape = max(float3(0.0),float3(1.0) - 0.72*t*t);
-            spectral = bandShape*bandShape + float3(0.20,0.17,0.25);
-            float core = 1.0 - smoothstep(0.2, 2.6, abs(d - 2.35));
-            float facing = lead * lead + 0.58 * tail * tail;
-            energy = power * look.y * facing * (core * 0.58 + edge * 0.14) * material;
+            split = dispersion * ((2.74 + 0.33 * shoulder + 0.28*ray.z) * look.x * extent * material);
+            // Dispersion comes only from rays through actual scene detail.
+            // No extra spectral wash on a flat background.
         }
         // Keep the magnifier's central zoom and reflections unchanged.
         // Only displacements and dispersion inside the bevel scale down.
         if (refraction < 1.0) {
             point = centerRay + (point - centerRay) * refraction;
             split *= refraction;
-            energy *= refraction;
         }
     }
 
@@ -304,7 +311,6 @@ half4 main(float2 xy) {
     if (liquid.x > 0.5) weight *= 0.42 + 0.58*smoothstep(0.05,0.82,u);
     float3 color = mix(rgb, base, weight);
     color = mix(color * (1.0 - shade), float3(1.0), clamp(rim, 0.0, 0.97));
-    color = mix(color, spectral, min(energy, 0.95));
     return half4(half3(clamp(color,0.0,1.0)), 1.0);
 }
 """

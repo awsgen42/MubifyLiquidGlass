@@ -33,11 +33,14 @@ internal data class NavWaist(val center: Float, val span: Float, val inset: Floa
             if (height <= 0f || halfWidth <= 0f || density <= 0f ||
                 !cx.isFinite() || !lift.isFinite() || !stretch.isFinite()) return Flat
             val power = lift.coerceIn(0f,1f) * navLiftScale(stretch)
-            val depth = minOf(10.5f*density, height*.16f) * (power*.84f).coerceIn(0f,1f)
+            // A shallow local indentation preserves the long, straight outer
+            // edge. Stretch above the default also extends the shoulders.
+            val boost = ((stretch - DefaultStretch)/(1f-DefaultStretch)).coerceIn(0f,1f)
+            val cap = minOf((2.6f+1.5f*boost)*density, height*(.04f+.024f*boost))
+            val depth = cap * (power*.84f).coerceIn(0f,1f)
             if (depth < .01f) return Flat
-            // Spread the shoulders past both ends of the raised bubble so
-            // that the narrowing is visible beside its clear face.
-            return NavWaist(cx,halfWidth + minOf(.94f*height,62f*density),depth)
+            val reach = minOf((.54f + .59f*boost)*height,(36f + 38f*boost)*density)
+            return NavWaist(cx,halfWidth + reach,depth)
         }
     }
 
@@ -62,6 +65,7 @@ private class RailOutline(val width: Float, val height: Float, unit: Float) {
     private val end = 2*arc+segments
     private val xs = FloatArray(end+1)
     private val ys = FloatArray(end+1)
+    private val chord = FloatArray(end+1)
     private val resting = RoundRect(0f,0f,width,height,CornerRadius(r))
     private var last: NavWaist? = null
     init {
@@ -91,11 +95,11 @@ private class RailOutline(val width: Float, val height: Float, unit: Float) {
         path.moveTo(0f,mid)
         for (i in 0..end) {
             val y = ys[i]*(1f-waist.pull(xs[i])/mid)
+            chord[i] = y
             path.lineTo(xs[i],mid-y)
         }
         for (i in end downTo 0) {
-            val y = ys[i]*(1f-waist.pull(xs[i])/mid)
-            path.lineTo(xs[i],mid+y)
+            path.lineTo(xs[i],mid+chord[i])
         }
         path.close()
     }

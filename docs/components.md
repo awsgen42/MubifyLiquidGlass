@@ -154,3 +154,11 @@ All three accept `dark` and `reducedMotion`. The shared tray uses the existing n
 ## Optical Engine 2.0 (0.23.0)
 
 Wrap any `LiveGlassScene` in `GlassQuality(GlassRenderQuality.Auto)` (default), `Full`, or `Economy`. Auto uses Android's low-RAM flag. Economy limits chromatic shader samples and general pane diffusion, without changing explicit nav, bubble, header or menu blur. All public glass surfaces share the revised optical shader; Android 8–11 retain the solid fallback, Android 12 uses blur. No API migration is required.
+
+## Stretch navigation and edge optics (0.24.0)
+
+Use the existing `LiquidGlassNav` inside the controls of a `LiveGlassScene`. Keep 16 dp of free space above and below the bar so a parent clip cannot cut off the stretched lens. See the [three-tab example](../demo/src/main/kotlin/StretchPreview.kt) for a working layout with the center tab selected.
+
+At default settings a held center lens is about 1.25 times the inner tab width and 1.11 times the bar height. Its top and bottom edges extend past the bar while the rail curves gently inward beneath it. At the ends the lens stays anchored to the outer cap. Use `GlassControls(stretch = 0f)` to suppress stretch or enable reduced motion to avoid the moving deformation. Navigation icons and labels keep their touch targets.
+
+The surface shader estimates the ray displacement through a finite thickness of glass. Reflection increases at shallow angles. Dispersion separates existing color detail near the edge. Local slider, switch and toggle lenses estimate displacement directly from their tracks. Set `bubbleBlur = 0.dp` for a clear center and adjust `trackBlur` independently. Keep the scene opaque for edge-to-edge coverage.

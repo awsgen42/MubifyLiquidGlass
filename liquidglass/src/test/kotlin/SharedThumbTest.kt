@@ -4,6 +4,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SharedThumbTest {
+    @Test fun convexCapObeysSnellAndJoinsSliderWithNoKink() {
+        assertEquals(1f,thumbCosineRatio(0f),0f)
+        var last=1f
+        for (i in 1..200) {
+            val q=i*.02f
+            val ratio=thumbCosineRatio(q)
+            assertTrue(ratio in 0f..last)
+            val incidentCos2=1f/(1f+q)
+            val transmittedCos2=incidentCos2/(ratio*ratio)
+            assertEquals(1f-incidentCos2,2.25f*(1f-transmittedCos2),.00001f)
+            last=ratio
+        }
+        for (side in listOf(-1f,1f)) for (flow in listOf(-1f,0f,1f)) {
+            val near=railProjection(side*.999f,2f,2.8f,1f,flow)
+            assertEquals(2f,near.x,.00004f)
+            assertEquals(2.8f,near.y,.00001f)
+        }
+    }
+
     @Test fun sliderSizeHonorsAxesButTravelAndGripStayIndependent() {
         val track = SliderTrack(326f,22f,false)
         for (width in listOf(.8f,1f,1.2f)) for (height in listOf(.8f,1f,1.2f)) {

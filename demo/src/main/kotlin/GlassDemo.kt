@@ -219,6 +219,10 @@ fun GlassDemo() {
                                         { form = LensShape.entries[it].name },
                                         anchors.mark(LabTarget.SHAPE).background(surface, RoundedCornerShape(34.dp)),
                                         dark = dark, reducedMotion = reduce)
+                                    Spacer(Modifier.height(12.dp))
+                                    StretchPreview(dark, reduce, requested)
+                                    Spacer(Modifier.height(5.dp))
+                                    Label("Tap or drag between tabs", mute, 13, lines = 2)
                                     Spacer(Modifier.height(9.dp))
                                     Row(anchors.mark(LabTarget.OPTIONS).fillMaxWidth().padding(start = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,

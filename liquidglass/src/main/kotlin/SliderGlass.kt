@@ -6,6 +6,13 @@ import androidx.compose.ui.graphics.drawscope.*
 import kotlin.math.abs
 import kotlin.math.sqrt
 
+// Relative incident/transmitted cosine for a convex cap seen from air.
+// q is squared local slope. Snell gives cos(i)/cos(t) =
+// 1/sqrt(1 + q * (1 - 1/n²)) for n=1.50. Both local track renderers
+// apply this to their bounded deformation, independent of pixel density.
+internal fun thumbCosineRatio(q: Float): Float =
+    1f / sqrt(1f + (5f/9f) * q.coerceAtLeast(0f))
+
 // A cross-section through the raised cap. At the lip the rail meets the
 // original line exactly. In the centre the curved face enlarges its diameter.
 // Refraction zero is the identity even if the moving glass is above the rail.
@@ -14,7 +21,8 @@ internal fun railProjection(
 ): Offset {
     val t = x.coerceIn(-1f,1f)
     val core = 1f - t*t
-    val power = refraction * core
+    // Squared thickness joins the unrefracted rail with zero slope.
+    val power = refraction * core * core * thumbCosineRatio(t*t)
     val y = lift * (1f - .92f*power) - halfRail * power * (.31f + 1.24f*t*flow)
     val radius = halfRail * (1f + power * (.68f - 1.08f*t*t))
     return Offset(y, radius)
@@ -71,7 +79,7 @@ internal class SliderGlass(
     private val shoulder = if (glassBlur > 0f) Stroke(2.4f*glassBlur) else null
     private val blurLine = if (glassBlur > 0f) Stroke(1.15f*glassBlur) else null
     private val chroma = if (solid) null else ThumbCaustics(u,12f*u*heightScale)
-    private val halo = Stroke(6.3f*u)
+    private val lowerRail = FloatArray(13)
     private val near = Stroke(3.9f*u)
     private val contact = Stroke(1.85f*u)
     private val fine = Stroke(.72f*u)
@@ -79,11 +87,6 @@ internal class SliderGlass(
     private val beam = Stroke(.85f*u, cap=StrokeCap.Round)
     private val focus = Stroke(1.6f*u)
     private val nominal = 24f*u*heightScale
-    private val glass = Brush.verticalGradient(
-        0f to white.copy(.72f), .18f to white.copy(.28f), .42f to white.copy(.055f),
-        .64f to white.copy(.022f), .87f to shade.copy(.042f), 1f to white.copy(.36f),
-        startY = 0f, endY = nominal
-    )
     private val polish = Brush.linearGradient(
         0f to white, .26f to white.copy(.90f), .52f to white.copy(.18f),
         .75f to white.copy(.71f), 1f to white,
@@ -108,22 +111,24 @@ internal class SliderGlass(
         projection.reset()
         // Twelve samples cover at most 60 dp. The source has no texture
         // detail other than its two boundaries, so only those rays are needed.
+        var first = Offset.Zero
+        var last = Offset.Zero
         for (i in 0..12) {
             val x = x0 + span * (i / 12f)
             val ray = railProjection(x/w,lift,base,refraction,flow)
+            if (i==0) first = ray
+            if (i==12) last = ray
+            lowerRail[i] = h + ray.x + ray.y
             val y = h + ray.x - ray.y
             if (i==0) projection.moveTo(w+x,y) else projection.lineTo(w+x,y)
         }
-        val last = railProjection(x1/w,lift,base,refraction,flow)
-        val first = railProjection(x0/w,lift,base,refraction,flow)
         if (to < w) {
             val cap = last.y*1.333333f
             projection.cubicTo(w+x1+cap,h+last.x-last.y,w+x1+cap,h+last.x+last.y,w+x1,h+last.x+last.y)
         }
         for (i in 12 downTo 0) {
             val x = x0 + span * (i / 12f)
-            val ray = railProjection(x/w,lift,base,refraction,flow)
-            projection.lineTo(w+x,h+ray.x+ray.y)
+            projection.lineTo(w+x,lowerRail[i])
         }
         if (from > -w) {
             val cap = first.y*1.333333f
@@ -175,10 +180,8 @@ internal class SliderGlass(
                 softRail(empty,start,end,rail,alpha,baseBlur)
                 if (position>0f) softRail(active,start,point,rail,alpha,baseBlur)
                 translate(top=1.65f*u+lift*.6f) {
-                    drawPath(rim,shade,.025f*alpha,halo)
                     drawPath(rim,shade,.037f*alpha,near)
                     drawPath(rim,shade,.065f*alpha,contact)
-                    drawPath(rim,shade,.07f*alpha)
                 }
                 drawPath(rim,shade,(if (dark) .46f else .15f)*alpha,contact)
             }
@@ -187,18 +190,15 @@ internal class SliderGlass(
                 drawPath(rim,pearl,.22f*alpha,fine)
             } else {
                 clipPath(rim) {
-                    val substrate = if (dark) Color(0xFF686976) else white
-                    drawPath(rim,substrate,(.12f+.18f*tint)*alpha)
-                    val transmission = (.64f + .21f*load + .085f*speed - .15f*tint) * alpha
+                    val transmission = (.86f + .08f*load + .055f*speed - .10f*tint) * alpha
                     val startX = start.x-w
                     val endX = end.x-w
                     through(minOf(startX,endX),maxOf(startX,endX),refraction,
                         w,h,lift,flow,transmission,empty)
                     if (position > 0f) through(minOf(startX,drag),maxOf(startX,drag),refraction,
                         w,h,lift,flow,transmission,active)
-                    drawPath(rim,glass,(if (dark) .58f else .9f)*alpha)
-                    drawPath(rim,caustic,.62f*alpha,near)
-                    drawPath(rim,shade,.14f*alpha,contact)
+                    drawPath(rim,caustic,.77f*alpha,near)
+                    drawPath(rim,shade,.09f*alpha,contact)
                     // A narrow moving crescent follows the upper dome. There
                     // is no rectangular reflection or hard outline in the core.
                     val glint = w - flow*minOf(3.2f*u,w*.18f)

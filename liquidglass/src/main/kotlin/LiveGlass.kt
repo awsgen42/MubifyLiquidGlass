@@ -190,6 +190,19 @@ internal fun chooseMode(requested: GlassMode, sdk: Int) = when {
     else -> GlassMode.Lens
 }
 
+// Gaussian support plus the bilinear footprint. Only the colour rays
+// need lateral travel beyond the crop. Keep the halo stable during a drag.
+internal fun cropPaddingPx(blurPx: Float, density: Float, chromatic: Boolean): Int =
+    ceil(3f * blurPx + if (chromatic) maxOf(1f, 2f * density) else 1f).toInt()
+
+// Inside a scene its opaque background already covers the crop. At an
+// edge we keep the fill, including when a fractional offset exposes a seam.
+internal fun needsBackdropFill(offset: Offset, crop: IntSize, pad: Int, scene: IntSize): Boolean {
+    val x = offset.x - pad
+    val y = offset.y - pad
+    return x < 0f || y < 0f || x + crop.width > scene.width || y + crop.height > scene.height
+}
+
 private class Backdrop(val layer: GraphicsLayer, val mode: GlassMode, val fill: Color) {
     var origin by mutableStateOf<Offset?>(null)
 }
@@ -327,6 +340,9 @@ internal fun GlassPlate(
     val program = if (mode == GlassMode.Lens && Build.VERSION.SDK_INT >= 33)
         remember { Lens.create() } else null
     val refraction = if (program == null) 0f else LocalRefraction.current
+    val allowPrism = !solid && !lighting.reduced && !economy && LocalPrism.current > 0f &&
+        LocalRefraction.current > 0f
+    val samplePrism = prism != null && allowPrism && program != null
     val restoreSharp = restoreNavSource(mode, navigation, diffusion, navigation && LocalBlurredTrack.current)
     val skipSample = clearControl && program == null && diffusion <= 0f && !restoreSharp
     val plate = if (mode == GlassMode.Solid || skipSample) null else rememberGraphicsLayer()
@@ -420,7 +436,7 @@ internal fun GlassPlate(
                 val h = size.height.roundToInt()
                 if (w <= 1 || h <= 1) return@drawWithCache onDrawBehind { drawRect(fallback) }
                 val blur = diffusion.dp.toPx()
-                val pad = ceil(blur * 3f + 2.dp.toPx()).toInt()
+                val pad = cropPaddingPx(blur, density, samplePrism)
                 val padded = IntSize(w + 2 * pad, h + 2 * pad)
                 val ink = surface.copy(alpha = if (menu) (if (dark) .53f else .44f) + .16f * lighting.tint
                     else if (loupe) (.12f + .27f * lighting.tint) * (1f - .44f * definition)
@@ -449,7 +465,7 @@ internal fun GlassPlate(
                         val filter = if (program != null && frame != null && Build.VERSION.SDK_INT >= 33) {
                             // Only a moving cap or a transitioning panel supplies
                             // color motion. A stationary surface stays neutral.
-                            val colorMotion = if (economy) Offset.Zero else prism?.value ?: Offset.Zero
+                            val colorMotion = if (samplePrism) prism?.value ?: Offset.Zero else Offset.Zero
                             val drift = navMotion?.value?.x ?: 0f
                             val waist = trackWaist?.value
                             val active = if (waist != null && waist.inset > 0f) frame.copy(waist = waist)
@@ -465,8 +481,9 @@ internal fun GlassPlate(
                         // over the track. No zero-radius native filter is made.
                         plate.renderEffect = filter ?: frost?.value
                         plate.clip = true
+                        val fillEdges = needsBackdropFill(offset, padded, pad, backdrop.layer.size)
                         plate.record(padded) {
-                            drawRect(backdrop.fill)
+                            if (fillEdges) drawRect(backdrop.fill)
                             translate(pad - offset.x, pad - offset.y) { drawLayer(backdrop.layer) }
                         }
                         translate(-pad.toFloat(), -pad.toFloat()) { drawLayer(plate) }
@@ -522,7 +539,7 @@ internal fun GlassPlate(
         // backdrop and foreground remain stable as the pressure settles.
         val pane = header || style.shared && !clearControl && !loupe && !menu
         val pressGain = if (pane) LocalPrism.current * LocalRefraction.current else 0f
-        if ((prism != null || pressGain > 0f) && !lighting.reduced && !solid) {
+        if (allowPrism && (prism != null || pressGain > 0f)) {
             // The same colored glints also work on a software canvas. Draw
             // under controls. NavInk handles tab refraction separately.
             val px = LocalDensity.current.density

@@ -901,6 +901,16 @@ def coordinate_probe(d):
         return rays*np.array([W,H])-pad,light
 
     still,shine=render(0.)
+    # The central straight section of the upper bevel has a vertical
+    # normal. Remove the reflected light and measure the Snell projection
+    # against its independent trigonometric solution in physical pixels.
+    depth=np.arange(9*d)+.5
+    t=depth/(9*d)
+    incident=np.arctan(1.25*(1.-t)**3*(1.+3.*t))
+    transmitted=np.arcsin(np.sin(incident)/1.50)
+    projected=depth+(9*d)*1.34*.75*np.tan(incident-transmitted)
+    assert np.max(abs(still[:9*d,w//2,1]-projected)) < .02
+    print('PASS  projected Snell coordinates match physical pixels ·',d,'px/dp')
     flips=[]
     for v in (-1.,0.,1.):
         rays,light=render(v)
@@ -1049,3 +1059,54 @@ def check_track_waist(d):
     print('PASS  track contracts inward only · both edges · three centers ·',d,'px/dp')
 for d in (1.,2.,2.625,3.):
     check_track_waist(d)
+
+# Directly test the vector returned by the production shader's material
+# function against an independent trigonometric reference. The third
+# channel is the derivative of tan(i-t) with respect to IOR.
+def optical_material_probe():
+    material = source[source.index("float3 glassRay("):source.index("half4 main(")]
+    probe = skia.RuntimeEffect.MakeForShader(material + """
+    half4 main(float2 xy) {
+        return half4(half3(glassRay((xy.x-0.5)*1.25/256.0)),1.0);
+    }
+    """)
+    fmt = skia.ColorType.kRGBA_F32_ColorType
+    alpha = skia.AlphaType.kPremul_AlphaType
+    surface = skia.Surface.MakeRaster(skia.ImageInfo.Make(257, 1, fmt, alpha))
+    surface.getCanvas().drawPaint(skia.Paint(Shader=skia.RuntimeShaderBuilder(probe).makeShader()))
+    result = surface.makeImageSnapshot().toarray(colorType=fmt,alphaType=alpha)[0,:,:3]
+    angle = np.arctan(np.linspace(0., 1.25, 257))
+    def bend(ior):
+        return np.tan(angle-np.arcsin(np.sin(angle)/ior))
+    slope = (bend(1.50001)-bend(1.49999))/.00002
+    reflection = .04+.96*(1.-np.cos(angle))**5
+    assert np.isfinite(result).all()
+    assert np.max(abs(result[:,0]-bend(1.5))) < .0005
+    assert np.max(abs(result[:,1]-reflection)) < .0005
+    assert np.max(abs(result[:,2]-slope)) < .0005
+    print('PASS  glass material · 257 incident slopes · Snell, Schlick and chromatic sensitivity')
+optical_material_probe()
+
+# A completely flat input has no spectral detail to separate. The colored
+# rays of a moving lens or menu must leave neutral pixels neutral.
+def neutral_motion_probe():
+    w,h,pad=256,136,12
+    surface=skia.Surface(w+2*pad,h+2*pad)
+    canvas=surface.getCanvas()
+    canvas.clear(0xff888888)
+    src=surface.makeImageSnapshot()
+    for kind,panel,zoom in [(0,0,.27),(1,1,.032),(2,0,0.),(4,0,0.)]:
+        b=optics_builder()
+        b.setChild('scene',src.makeShader())
+        b.setUniform('geom',[float(w),float(h),68.,float(pad)])
+        b.setUniform('navigation',float(kind))
+        b.setUniform('look',[2.,1.,0.])
+        b.setUniform('optical',[-.6,-.8,zoom,0.])
+        b.setUniform('prism',[.8,-.6])
+        b.setUniform('liquid',[float(panel),.8])
+        canvas.clear(0)
+        canvas.drawPaint(skia.Paint(Shader=b.makeShader()))
+        out=surface.makeImageSnapshot().toarray()
+        assert np.ptp(out[:,:,:3],axis=2).max()<=1,kind
+    print('PASS  no moving rainbow wash on neutral loupe, menu, tab or button')
+neutral_motion_probe()

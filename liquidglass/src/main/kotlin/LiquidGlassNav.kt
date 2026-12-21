@@ -89,10 +89,10 @@ internal class NavGeometry(private val trackWidth: Int, val height: Int, val cou
           restWidth: Int = width): Int {
         val logical = position.coerceIn(0f, count - 1f)
         val travel = trackWidth - capsuleWidth
-        // With no wake the expansion stays symmetric. In flight, up to 92%
-        // of the extra glass trails the leading shoulder. Clamp after applying
-        // the offset so the outer edge always lands flush with the end stop.
-        val drag = .42f * (capsuleWidth - restWidth).coerceAtLeast(0) * wake.coerceIn(-1f, 1f)
+        // Keep the optical centre under the finger. Even at peak velocity the
+        // extra width is divided 58:42 between trailing and leading shoulders.
+        // Clamping after the offset keeps both end stops inside the track.
+        val drag = .08f * (capsuleWidth - restWidth).coerceAtLeast(0) * wake.coerceIn(-1f, 1f)
         val start = ((logical + .5f) * cell - capsuleWidth * .5f - drag).roundToInt().coerceIn(0, travel)
         return if (rtl) travel - start else start
     }
@@ -190,20 +190,24 @@ internal class NavImpact {
     }
 }
 
-/** Per-side expansion in dp. The first 5 dp fill the bezel. A press and
- * fast travel share the remaining lift instead of stacking two overshoots.
- * Signed spring recoil is small and vanishes when the spring settles.
- */
-internal fun navBulge(speed: Float, impact: Float): Float {
-    val glide = speed.coerceIn(0f, 1f)
-    val press = impact.coerceIn(-.08f, 1f)
-    val t = glide + (1f - glide) * press
-    return (12f * t * (1.34f - .34f * t)).coerceIn(-1.4f, 12f)
+/** Combine a tap, drag and release into a single bounded, reversible envelope.
+ * A held contact is .72; velocity fills only the remaining room to 1. */
+private fun navLoad(speed: Float, impact: Float): Float {
+    val travel = speed.coerceIn(0f, 1f)
+    return travel + (1f - travel) * impact.coerceIn(0f, 1f)
+}
+
+/** The first 5 dp cover the resting inset. The rest stays proportional to
+ * the full rail height. A held contact clears a 66 dp rail by ~3.6 dp per side. */
+internal fun navBulge(speed: Float, impact: Float, railHeightDp: Float = 66f): Float {
+    val t = navLoad(speed, impact)
+    val peak = NavRailPadding.value + .07f * railHeightDp
+    return peak * t * (1.85f - .85f * t)
 }
 
 internal fun navSpan(speed: Float, impact: Float): Float {
-    val drift = speed.coerceIn(0f, 1f)
-    return (drift + (1f - drift) * .62f * impact).coerceIn(0f, 1f)
+    val t = navLoad(speed, impact)
+    return t * (1.52f - .52f * t)
 }
 
 @Composable
@@ -249,7 +253,9 @@ internal fun navPinch(velocity: Float, width: Float, height: Float): Float {
     // through a reversal and at full travel, even with a large resting width.
     val flow = abs(velocity).coerceIn(0f, 1f)
     val space = ((width / height - 1f) * 1.15f).coerceIn(0f, 1f)
-    return flow * flow * (3f - 2f * flow) * space
+    // Leave most of the neck in the backing rail. The lens itself stays
+    // broadly convex in flight, with a slight directional bend on reversal.
+    return .22f * flow * flow * (3f - 2f * flow) * space
 }
 
 private fun Modifier.liquidContour(bubble: NavWake, rtl: Boolean, dark: Boolean, bending: Float) = drawWithCache {
@@ -350,9 +356,9 @@ internal fun NavIndicator(
                     0f to Color.Transparent, .27f to Color.Black.copy(.047f),
                     .73f to Color.Black.copy(.047f), 1f to Color.Transparent
                 )
-                val span = minOf(.57f*size.width, maxOf(size.width-size.height, .32f*size.width))
-                val lip = Size(span,2.35.dp.toPx())
-                val shine = Size(span,1.24.dp.toPx())
+                val span = minOf(.61f*size.width, maxOf(size.width-size.height + .14f*size.width, .32f*size.width))
+                val lip = Size(span,3.2.dp.toPx())
+                val shine = Size(span,1.05.dp.toPx())
                 val start = (size.width - span)*.5f
                 val lipCorner = CornerRadius(lip.height)
                 val top = 1.4.dp.toPx()
@@ -391,8 +397,9 @@ internal fun NavIndicator(
         val width = slot.bubbleWidth(navSpan(speed, pressure), stretch, style.widthScale)
         // The face rises beyond both edges. The outer layout and every tab
         // keep their original size. Narrow tracks limit the rise proportionally.
+        val railHeightDp = (slot.height + 2 * NavRailPadding.roundToPx()) / density
         val bulge = slot.verticalInset(style.heightScale,
-            (navBulge(speed, pressure) * riseScale).dp.roundToPx(), width, 16.dp.roundToPx())
+            (navBulge(speed, pressure, railHeightDp) * riseScale).dp.roundToPx(), width, 16.dp.roundToPx())
         val capsule = children.single().measure(Constraints.fixed(width, slot.height + 2 * bulge))
         layout(constraints.maxWidth, slot.height) {
             val position = if (reduced && !thumb.dragging) selected.toFloat() else thumb.front

@@ -21,13 +21,13 @@ class NavWaistTest {
         for (density in listOf(1f,2f,2.625f,3f,4f)) {
             val mid=33f*density
             val wave=NavWaist.follow(155f*density,57f*density,2f*mid,density,1f,1f)
-            assertTrue(wave.pull(wave.center) in 10f*density..10.5f*density)
+            assertTrue(wave.pull(wave.center) in 4f*density..4.1f*density)
             for (i in 0..310) {
                 val x=i*density
                 val top=wave.pull(x)
                 val bottom=2f*mid-top
                 assertTrue(top>=0f && bottom<=2f*mid)
-                assertTrue(bottom-top >= 44f*density)
+                assertTrue(bottom-top >= 57f*density)
                 if (abs(x-wave.center)>=wave.span) assertEquals(0f,top,0f)
             }
         }
