@@ -1,6 +1,6 @@
 # Mubify Render Engine · Phase 02
 
-**[Download MRE Lab 0.2.0](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-02/engine/downloads/MRE-Lab-Phase02.apk)** · [SHA-256](downloads/SHA256SUMS) · [Phase 01](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-01/engine) · [Stable Liquid Glass](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+**[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-02/engine/downloads/MRE-Phase02-APK.zip) · [Download MRE Lab 0.2.0](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-02/engine/downloads/MRE-Lab-Phase02.apk)** · [SHA-256](downloads/SHA256SUMS) · [Phase 01](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-01/engine) · [Stable Liquid Glass](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
 By MubiLabs. A native C++20 motion core, two Vulkan controls and a Compose host for Android 8+. The experimental build lives entirely inside `engine/` and is separate from the stable library and its Maven publication.
 
