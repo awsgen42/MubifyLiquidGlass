@@ -22,7 +22,11 @@ exclusiveContent {
 Add the following line inside the app module's `dependencies` block.
 
 ```kotlin
-implementation("studio.mubilabs:liquidglass:0.21.0")
+implementation("studio.mubilabs:liquidglass:0.21.1")
 ```
 
 The module includes Gradle metadata, the POM, sources and checksums. For fixed builds, use this branch's full commit ID in place of `maven` at the end of the repository URL.
+
+## License
+
+Mubify Liquid Glass is available under the [MIT License](LICENSE). Include the copyright and permission notice when redistributing the library. Third-party dependencies retain their own licenses.
