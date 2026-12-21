@@ -6,7 +6,7 @@ plugins {
 }
 
 group = 'studio.mubilabs'
-version = '0.22.0'
+version = '0.23.0'
 
 android {
     namespace 'studio.mubilabs.glass.live'

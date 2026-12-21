@@ -37,7 +37,7 @@ internal data class NavWaist(val center: Float, val span: Float, val inset: Floa
             if (depth < .01f) return Flat
             // Spread the shoulders past both ends of the raised bubble so
             // that the narrowing is visible beside its clear face.
-            return NavWaist(cx,halfWidth + minOf(.86f*height,58f*density),depth)
+            return NavWaist(cx,halfWidth + minOf(.94f*height,62f*density),depth)
         }
     }
 
@@ -106,14 +106,10 @@ internal fun Modifier.navRail(waist: State<NavWaist>, dark: Boolean, solid: Bool
     val rail = RailOutline(size.width,size.height,density)
     val outline = Stroke(2.dp.toPx())
     val edge = Stroke(1.32.dp.toPx())
-    val light = lighting?.let {
-        val angle = lightVector(it.tilt?.offset ?: Offset.Zero)
-        Brush.radialGradient(listOf(Color.White,Color.White.copy(.34f),Color.Transparent),
-            center = Offset(size.width*.5f,size.height*.5f) + Offset(angle.x*size.width*.48f,angle.y*size.height*.48f),
-            radius = (size.minDimension*1.2f).coerceAtLeast(1f))
-    }
-    val glint = Stroke(2.1.dp.toPx())
-    val shade = if (dark) Color.White.copy(.23f) else Color.Black.copy(.18f)
+    val glint = Stroke(1.7.dp.toPx())
+    var lastSpot: Offset? = null
+    var lightBrush: Brush? = null
+    val shade = if (dark) Color.White.copy(.18f) else Color.Black.copy(.12f)
     val flatLine = if (dark) Color(0xFF424245) else Color(0xFFDBDCE0)
     onDrawWithContent {
         rail.update(waist.value)
@@ -123,7 +119,20 @@ internal fun Modifier.navRail(waist: State<NavWaist>, dark: Boolean, solid: Bool
             else {
                 drawPath(rail.path,shade,style=outline)
                 drawPath(rail.path,rim,style=edge)
-                if (light != null) drawPath(rail.path,light,alpha=.82f,style=glint)
+                if (lighting != null) {
+                    // Animate the brush origin without rebuilding the rail cache/path.
+                    val angle = lightVector(lighting.tilt?.offset ?: Offset.Zero)
+                    val spot = Offset(size.width*.5f+angle.x*size.width*.48f,
+                        size.height*.5f+angle.y*size.height*.48f)
+                    // A draw-only gradient keeps tilt out of the cache builder.
+                    if (lastSpot != spot) {
+                        lastSpot = spot
+                        lightBrush = Brush.radialGradient(
+                            listOf(Color.White,Color.White.copy(.34f),Color.Transparent),
+                            center=spot,radius=(size.minDimension*1.2f).coerceAtLeast(1f))
+                    }
+                    lightBrush?.let { drawPath(rail.path,it,alpha=.72f,style=glint) }
+                }
             }
         }
     }

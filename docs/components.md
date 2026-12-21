@@ -150,3 +150,7 @@ LiquidGlassStepper(quantity, { quantity = it }, range = 0..10)
 ```
 
 All three accept `dark` and `reducedMotion`. The shared tray uses the existing navigation track optics; group contact and page movement respect shared motion settings. Use the same Android fallback modes as the rest of the library.
+
+## Optical Engine 2.0 (0.23.0)
+
+Wrap any `LiveGlassScene` in `GlassQuality(GlassRenderQuality.Auto)` (default), `Full`, or `Economy`. Auto uses Android's low-RAM flag. Economy limits chromatic shader samples and general pane diffusion, without changing explicit nav, bubble, header or menu blur. All public glass surfaces share the revised optical shader; Android 8–11 retain the solid fallback, Android 12 uses blur. No API migration is required.

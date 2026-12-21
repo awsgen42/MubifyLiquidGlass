@@ -24,7 +24,7 @@ android {
 }
 
 dependencies {
-    implementation 'studio.mubilabs:liquidglass:0.22.0'
+    implementation 'studio.mubilabs:liquidglass:0.23.0'
     implementation 'androidx.activity:activity-compose:1.9.3'
 
     testImplementation 'androidx.compose.ui:ui-test-junit4:1.7.6'

@@ -2,7 +2,7 @@
 
 Native Jetpack Compose components for Android. Draw a glass header, a swipeable navigation lens, switches, sliders, buttons and menus over a shared live backdrop. Your app owns the screen content, state and navigation.
 
-**[Live component playground](https://glass.mubilabs.com/)** · **[Download Glass Lab 0.22 for Android](https://glass.mubilabs.com/downloads/MubifyGlass-Lab-0.22.apk)** · [APK SHA-256](https://glass.mubilabs.com/downloads/SHA256SUMS) · [Library checksums](https://github.com/awsgen42/MubifyLiquidGlass/blob/maven/SHA256SUMS) · [Component guide](docs/components.md) · [Example app](consumer/src/main/kotlin/studio/mubilabs/glass/example/MainActivity.kt)
+**[Live component playground](https://glass.mubilabs.com/)** · **[Download Glass Lab 0.23 for Android](https://glass.mubilabs.com/downloads/MubifyGlass-Lab-0.23.apk)** · [Checksums](https://github.com/awsgen42/MubifyLiquidGlass/blob/maven/SHA256SUMS) · [Component guide](docs/components.md) · [Example app](consumer/src/main/kotlin/studio/mubilabs/glass/example/MainActivity.kt)
 
 Try the development-signed demo on Android 8 or newer. Drag the bottom lens across the color grid, switch between Lens, Blur and Solid, or tap the title to adjust the header. For a clear bubble over a blurred track, set Nav blur to 5 dp and Bubble blur to 0 dp. The full GPU lens effect requires Android 13 or newer.
 
@@ -33,11 +33,11 @@ dependencyResolutionManagement {
 
 ```kotlin
 dependencies {
-    implementation("studio.mubilabs:liquidglass:0.22.0")
+    implementation("studio.mubilabs:liquidglass:0.23.0")
 }
 ```
 
-Sync Gradle and import the components from `studio.mubilabs.glass.live`. The version is pinned to 0.22.0.
+Sync Gradle and import the components from `studio.mubilabs.glass.live`. The version is pinned to 0.23.0.
 
 <details>
 <summary>Groovy DSL</summary>
@@ -56,7 +56,7 @@ exclusiveContent {
 In the app module's `build.gradle`, inside `dependencies`:
 
 ```groovy
-implementation 'studio.mubilabs:liquidglass:0.22.0'
+implementation 'studio.mubilabs:liquidglass:0.23.0'
 ```
 </details>
 
@@ -107,7 +107,7 @@ Select `GlassMode.Solid` to request opaque plates on all supported versions. Har
 
 This project uses JDK 17, Android SDK 35, Gradle 8.10.2, Android Gradle Plugin 8.8.2, Kotlin 2.1.0 and Compose 1.7.6. Use the Compose compiler plugin matching your Kotlin version. Windows users can substitute `gradlew.bat` for `./gradlew`.
 
-To try local edits in another app, check out the project beside it. Replace the remote repository block with a top-level `includeBuild("../MubifyLiquidGlass")` in the consuming project's settings and keep the same dependency. To use the portable Maven ZIP instead, extract `liquidglass/build/distributions/mubify-liquidglass-maven-0.22.0.zip` into `vendor/mubify` in the consuming project and change the repository URL to `uri("vendor/mubify")`. The ZIP contains the AAR, sources, POM, Gradle metadata and checksums.
+To try local edits in another app, check out the project beside it. Replace the remote repository block with a top-level `includeBuild("../MubifyLiquidGlass")` in the consuming project's settings and keep the same dependency. To use the portable Maven ZIP instead, extract `liquidglass/build/distributions/mubify-liquidglass-maven-0.23.0.zip` into `vendor/mubify` in the consuming project and change the repository URL to `uri("vendor/mubify")`. The ZIP contains the AAR, sources, POM, Gradle metadata and checksums.
 
 | Directory | Purpose |
 | --- | --- |
@@ -147,5 +147,14 @@ Mubify Liquid Glass is available under the [MIT License](LICENSE). Include the c
 - `LiquidGlassStepper`: bounded integer controls with disabled endpoints.
 - The public web playground includes all three additions and Kotlin examples. It is a simulation, not the native AGSL renderer.
 
+## 0.23.0 — Optical Engine 2.0
 
-The v0.22 demo APK is development-signed (debug), intended for evaluation.
+The shared runtime shader uses a bounded convex meniscus, a grazing-angle dielectric-inspired reflection and softer neutral rim shading. Clear interiors still use the original scene sample; the independent track/bubble/header blur and Solid mode are preserved. The navigation rail has broader inward shoulders and more damped release motion. This is a 2D optical approximation, not physical ray tracing.
+
+```kotlin
+GlassQuality(GlassRenderQuality.Auto) {
+    // LiveGlassScene and its glass controls
+}
+```
+
+Auto selects Economy on Android low-RAM devices; Full overrides it. Economy keeps geometry, touch gestures and clear controls, disables chromatic sampling and caps general pane diffusion at 5 dp (explicit clear-control and menu blur are preserved). Android 13+ hardware supports AGSL; Android 12 uses blur, earlier versions fall back to solid. Physical-device 120 Hz performance has not been established. The demo APK is a development-signed test build.

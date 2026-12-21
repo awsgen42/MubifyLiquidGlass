@@ -47,6 +47,18 @@ float3 dispersed(float2 point, float3 green, float2 ray, float gain) {
     return mix(green,float3(warm.r,green.g,cool.b),weight);
 }
 
+// Bounded convex bevel: the inner shoulder has zero slope and curvature.
+float meniscus(float t) {
+    float k = 1.0 - t;
+    return k*k*k*(1.0+3.0*t);
+}
+// Schlick-inspired grazing reflection for a rounded dielectric surface.
+// This is a bounded 2D material approximation, not a full ray tracer.
+float grazingReflection(float t) {
+    float c = 1.0 - clamp(t,0.0,1.0);
+    return c*c*c*c*c;
+}
+
 half4 main(float2 xy) {
     float2 h = 0.5 * geom.xy;
     float2 p = xy - geom.w - h;
@@ -140,9 +152,9 @@ half4 main(float2 xy) {
         // with zero slope and curvature. Max slope is 16/9, so the green
         // ray cannot fold even on the leading shoulder at full strength.
         float inner = 1.0 - t;
-        float edge = inner * inner * inner * (1.0 + 3.0*t);
+        float edge = meniscus(t);
         float focus = 6.75 * t * inner * inner;
-        float2 uv = xy - n * (width * look.y * refraction * (0.49 + 0.058*facing) * edge);
+        float2 uv = xy - n * (width * look.y * refraction * (0.49 + 0.058*facing) * edge * (1.0 + 0.045*focus));
         float3 rgb = float3(scene.eval(uv).rgb);
         if ((tab || pressed) && refraction > 0.0 && dot(prism,prism) > 0.000001) {
             // Project the travel onto the curved face. The normal component
@@ -169,7 +181,8 @@ half4 main(float2 xy) {
         float wave = 1.0-smoothstep(0.0,1.30,abs(d-1.95));
         float lead = max(0.0,facing) * smoothstep(0.0,0.20,facing);
         float caustic = 1.0-smoothstep(0.0,0.14,abs(t-(0.29+0.058*facing)));
-        float highlight = (0.085 + 0.49*arc)*line + 0.34*lead*wave;
+        float fresnel = grazingReflection(t);
+        float highlight = (0.055 + 0.47*arc + 0.065*fresnel)*line + 0.34*lead*wave;
         highlight += caustic * focus * (0.035 + 0.12*arc + 0.085*lead);
         // A broader reflected lobe glides continuously past the narrower
         // inner caustic. The source stays neutral when the backdrop is flat.
@@ -177,6 +190,7 @@ half4 main(float2 xy) {
         float lobe = smoothstep(0.0,1.0,lead) * (0.30+0.70*grazing);
         float returnLight = 1.0 - smoothstep(0.0,0.24,abs(t-0.47+0.10*lead));
         highlight += 0.18 * returnLight * lobe * focus;
+        highlight += 0.065 * arc * focus * (1.0-fresnel);
         return half4(half3(mix(rgb,float3(1.0),min(0.92,highlight*look.y))),1.0);
     }
 
@@ -198,7 +212,7 @@ half4 main(float2 xy) {
         // Preserve centre magnification up to the narrow refracting edge.
         // The distance mapping stays monotone on ordinary controls.
         float bend = band * 0.50 * look.y;
-        point += (p * optical.z * 0.38 - n * bend) * falloff;
+        point += (p * optical.z * 0.38 - n * bend) * falloff * (1.0 + 0.12*u*(1.0-u));
         float incidence = dot(n, optical.xy);
         float a = max(incidence, 0.0);
         float b = max(-incidence, 0.0);
@@ -207,8 +221,8 @@ half4 main(float2 xy) {
         float line = 1.0 - smoothstep(0.0, 0.82, abs(d - 1.05));
         float reverse = 1.0 - smoothstep(0.0, 1.30, abs(d - 3.1));
         float outline = 1.0 - smoothstep(0.02, 0.72, d);
-        shade = (outline * 0.34 + reverse * 0.11) * look.y;
-        rim = look.y * (line * (0.13 + glint * 0.74) + falloff * glint * 0.115);
+        shade = (outline * 0.23 + reverse * 0.078) * look.y;
+        rim = look.y * (line * (0.09 + glint * 0.70 + 0.06*grazingReflection(u)) + falloff * glint * 0.115);
         if (liquid.x > 0.5) {
             // A second curved surface bends the sampled backdrop back toward
             // the inner lip. No dispersion enters the central text area.

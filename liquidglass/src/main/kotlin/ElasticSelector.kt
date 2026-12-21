@@ -122,7 +122,7 @@ internal class Thumb(initial: Int) {
 
 private val leadSpring = spring<Float>(.82f, 700f, .0015f)
 private val glassSpring = spring<Float>(.91f, 610f, .0015f)
-private val navSpring = spring<Float>(.89f, 720f, .0015f)
+private val navSpring = spring<Float>(.93f, 720f, .0015f)
 
 /** Carry the part of the finger velocity directed toward the selected cell.
  * Keep nearest-cell selection predictable and avoid changing a short swipe
@@ -143,7 +143,7 @@ internal fun navReleaseSpeed(
  * so keep the fractional remainder across 90 Hz, 120 Hz and slow-motion frames. */
 internal class SelectorTail(
     initial: Float,
-    private val spring: FloatSpringSpec = FloatSpringSpec(.88f, 430f, .0015f)
+    private val spring: FloatSpringSpec = FloatSpringSpec(.92f, 430f, .0015f)
 ) {
     private var speed = 0f
     private var remainder = 0.0

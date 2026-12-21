@@ -1,6 +1,9 @@
 package studio.mubilabs.glass.live
 
 import android.os.Build
+import android.app.ActivityManager
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.snap
@@ -157,6 +160,25 @@ internal fun lightVector(input: Offset): Offset {
     return Offset(x, y) / sqrt(x*x + y*y)
 }
 
+/** Auto conserves shader work on Android low-RAM devices. Full preserves
+ * all optical channels; Economy preserves geometry and the central sample
+ * but opts out of chromatic ray sampling and caps general pane diffusion. */
+enum class GlassRenderQuality { Auto, Full, Economy }
+private val LocalRenderQuality = compositionLocalOf { GlassRenderQuality.Auto }
+internal val LocalEconomyOptics = compositionLocalOf { false }
+
+@Composable
+fun GlassQuality(quality: GlassRenderQuality = GlassRenderQuality.Auto,
+                 content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalRenderQuality provides quality, content = content)
+}
+
+internal fun economyOptics(quality: GlassRenderQuality, lowRam: Boolean): Boolean =
+    quality == GlassRenderQuality.Economy || (quality == GlassRenderQuality.Auto && lowRam)
+
+internal fun qualityDiffusion(radius: Float, economy: Boolean, explicitControl: Boolean): Float =
+    if (economy && !explicitControl) radius.coerceAtMost(5f) else radius
+
 enum class GlassMode { Lens, Blur, Solid }
 
 /** OS capability ceiling. A software canvas or GPU failure can further reduce quality. */
@@ -190,6 +212,13 @@ fun LiveGlassScene(
     controls: @Composable BoxScope.() -> Unit
 ) {
     require(background.isSpecified && background.alpha == 1f)
+    val context = LocalContext.current
+    val requestedQuality = LocalRenderQuality.current
+    val economy = remember(context, requestedQuality) {
+        val lowRam = (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
+            ?.isLowRamDevice == true
+        economyOptics(requestedQuality, lowRam)
+    }
     val quality = if (LocalView.current.isHardwareAccelerated) effectiveGlassMode(mode)
                   else GlassMode.Solid
     val backdrop = if (quality != GlassMode.Solid) {
@@ -200,7 +229,8 @@ fun LiveGlassScene(
     // software menu sampling available for a requested glass mode.
     val solid = mode == GlassMode.Solid
     val frostSource = if (backdrop == null && !solid) remember { MenuBacking() } else null
-    CompositionLocalProvider(LocalSolid provides solid) {
+    CompositionLocalProvider(LocalSolid provides solid, LocalEconomyOptics provides economy,
+        LocalPrism provides (if (economy) 0f else LocalPrism.current)) {
         Box(modifier) {
             val capture = when {
                 backdrop != null -> Modifier
@@ -290,8 +320,10 @@ internal fun GlassPlate(
     val backdrop = if (solid) null else CurrentBackdrop.current
     val mode = backdrop?.mode ?: GlassMode.Solid
     val baseBlur = plateDiffusionDp(mode, loupe, clarity, clearControl, menu, requestedNavBlur)
-    val diffusion = if (clearControl || mode == GlassMode.Solid) baseBlur
-        else style.surfaceBlur(baseBlur, moving = loupe)
+    val economy = LocalEconomyOptics.current
+    val diffusion = qualityDiffusion(
+        if (clearControl || mode == GlassMode.Solid) baseBlur
+        else style.surfaceBlur(baseBlur, moving = loupe), economy, clearControl || menu)
     val program = if (mode == GlassMode.Lens && Build.VERSION.SDK_INT >= 33)
         remember { Lens.create() } else null
     val refraction = if (program == null) 0f else LocalRefraction.current
@@ -322,7 +354,7 @@ internal fun GlassPlate(
         if (clearControl) {
             // Only the outline separates clear glass from a white surface.
             Brush.linearGradient(listOf(Color.White.copy(.96f),Color.White.copy(.52f),
-                Color.Black.copy(if(dark) .13f else .17f),Color.White.copy(.76f)))
+                Color.Black.copy(if(dark) .10f else .12f),Color.White.copy(.76f)))
         } else {
             val light = if (dark) 0.31f else 0.67f
             Brush.linearGradient(listOf(Color.White.copy(alpha = light),
@@ -363,7 +395,7 @@ internal fun GlassPlate(
                 else extent.minDimension*.5f)
             onDrawBehind {
                 drawRoundRect(if(dark) Color.White else Color.Black, start, extent, curve,
-                    alpha=if (dark) .23f else .18f, style=outline)
+                    alpha=if (dark) .18f else .12f, style=outline)
             }
         }
     val border = when {
@@ -417,7 +449,7 @@ internal fun GlassPlate(
                         val filter = if (program != null && frame != null && Build.VERSION.SDK_INT >= 33) {
                             // Only a moving cap or a transitioning panel supplies
                             // color motion. A stationary surface stays neutral.
-                            val colorMotion = prism?.value ?: Offset.Zero
+                            val colorMotion = if (economy) Offset.Zero else prism?.value ?: Offset.Zero
                             val drift = navMotion?.value?.x ?: 0f
                             val waist = trackWaist?.value
                             val active = if (waist != null && waist.inset > 0f) frame.copy(waist = waist)
@@ -463,9 +495,9 @@ internal fun GlassPlate(
                     listOf(Color.White, Color.White.copy(alpha = 0f)),
                     center = Offset.Zero, radius = flashRadius
                 )
-                val rimStroke = Stroke(2.1.dp.toPx())
-                val spotStrength = if (loupe) .20f else if (dark) .048f else .15f
-                val tapStrength = if (loupe) .19f else if (dark) .052f else .18f
+                val rimStroke = Stroke(1.65.dp.toPx())
+                val spotStrength = if (loupe) .16f else if (dark) .04f else .11f
+                val tapStrength = if (loupe) .16f else if (dark) .048f else .13f
                 onDrawBehind {
                     val amount = pressure.value.coerceIn(0f, 1f)
                     val light = lightVector(lighting.tilt?.offset ?: Offset.Zero)
