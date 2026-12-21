@@ -1,0 +1,32 @@
+pluginManagement {
+    resolutionStrategy { eachPlugin {
+        if (requested.id.id.startsWith("com.android.")) useModule("com.android.tools.build:gradle:"+requested.version)
+        if (requested.id.id == "org.jetbrains.kotlin.android") useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:"+requested.version)
+        if (requested.id.id == "org.jetbrains.kotlin.plugin.compose") useModule("org.jetbrains.kotlin:compose-compiler-gradle-plugin:"+requested.version)
+    } }
+    repositories {
+        google { content { includeGroupByRegex("com\\.android.*"); includeGroupByRegex("androidx.*"); includeGroupByRegex("com\\.google.*") } }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+rootProject.name = 'Eclipse'
+
+dependencyResolutionManagement {
+    repositories {
+        // Resolve the exact version produced here, never a similarly named public module.
+        exclusiveContent {
+            forRepository {
+                maven { url = uri('../liquidglass/build/maven') }
+            }
+            filter { includeModule('studio.mubilabs', 'liquidglass') }
+        }
+        google { content { includeGroupByRegex("androidx.*"); includeGroupByRegex("com\\.google.*"); includeGroupByRegex("com\\.android.*") } }
+        mavenCentral()
+    }
+}
+
+// This second integration path does not read the staged Maven files.
+if (providers.gradleProperty('useSource').isPresent()) {
+    includeBuild('..')
+}

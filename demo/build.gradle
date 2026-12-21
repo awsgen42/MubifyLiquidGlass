@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+android {
+    namespace 'studio.mubilabs.glasslab'
+    compileSdk 35
+    defaultConfig {
+        minSdk 26
+        applicationId 'studio.mubilabs.glasslab'
+        targetSdk 35
+        versionCode 21
+        versionName "0.21"
+    }
+    buildTypes {
+        release {
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
+dependencies {
+    implementation project(':liquidglass')
+    implementation 'androidx.compose.animation:animation:1.7.6'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.3'
+    implementation 'androidx.activity:activity-compose:1.9.3'
+}
+android.testOptions.unitTests.includeAndroidResources = true
+dependencies {
+    testImplementation 'androidx.compose.ui:ui-test-junit4:1.7.6'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'junit:junit:4.13.2'
+}

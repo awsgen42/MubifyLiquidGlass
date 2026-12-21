@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application' version '8.8.2'
+    id 'org.jetbrains.kotlin.android' version '2.1.0'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.1.0'
+}
+
+android {
+    namespace 'studio.mubilabs.glass.example'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'studio.mubilabs.glass.example'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    testOptions { unitTests.includeAndroidResources = true }
+}
+
+dependencies {
+    implementation 'studio.mubilabs:liquidglass:0.21.0'
+    implementation 'androidx.activity:activity-compose:1.9.3'
+
+    testImplementation 'androidx.compose.ui:ui-test-junit4:1.7.6'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+// Compile the guide in a test source set against the same dependency as the app.
+def guides = [GlassSettings: file('../docs/components.md'), GlassTitle: file('../README.md')]
+def exampleDir = layout.buildDirectory.dir('generated/guide')
+def extractGuide = tasks.register('extractGuide') {
+    inputs.files(guides.values())
+    outputs.dir(exampleDir)
+    doLast {
+        guides.each { name, guide ->
+            def sample = guide.getText('UTF-8') =~ /(?s)```kotlin\r?\n(import .+?)\r?\n```/
+            if (!sample.find()) throw new GradleException("Missing Kotlin example in $guide")
+            def output = exampleDir.get().file("${name}.kt").asFile
+            output.parentFile.mkdirs()
+            output.setText("package studio.mubilabs.glass.guide\n\n" + sample.group(1) + "\n", 'UTF-8')
+        }
+    }
+}
+android.sourceSets.test.java.srcDir(exampleDir)
+tasks.matching { it.name.startsWith('compile') && it.name.contains('UnitTest') }.configureEach {
+    dependsOn extractGuide
+}

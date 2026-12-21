@@ -1,0 +1,130 @@
+package studio.mubilabs.glass.live
+
+import androidx.compose.runtime.State
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.sin
+
+internal val NavRailPadding = 5.dp
+
+/**
+ * Physical coordinates in the fixed track. The top and bottom move toward
+ * the midline by the same amount. Value and first two derivatives vanish
+ * at the ends of the affected interval. Optics.kt uses the same polynomial.
+ */
+internal data class NavWaist(val center: Float, val span: Float, val inset: Float) {
+    companion object {
+        val Flat = NavWaist(0f, 1f, 0f)
+
+        fun follow(cx: Float, halfWidth: Float, height: Float, density: Float,
+                   lift: Float, stretch: Float): NavWaist {
+            if (height <= 0f || halfWidth <= 0f || density <= 0f ||
+                !cx.isFinite() || !lift.isFinite() || !stretch.isFinite()) return Flat
+            val power = lift.coerceIn(0f,1f) * navLiftScale(stretch)
+            val depth = minOf(10.5f*density, height*.16f) * (power*.84f).coerceIn(0f,1f)
+            if (depth < .01f) return Flat
+            // Spread the shoulders past both ends of the raised bubble so
+            // that the narrowing is visible beside its clear face.
+            return NavWaist(cx,halfWidth + minOf(.86f*height,58f*density),depth)
+        }
+    }
+
+    fun pull(x: Float): Float {
+        val distance = (x-center)/span
+        val t = (1f-distance*distance).coerceAtLeast(0f)
+        return inset*t*t*t
+    }
+}
+
+/** Sample the two original semicircles by angle, then stretch each vertical
+ * chord inward without moving either end stop. Only the track is clipped.
+ * The foreground, gesture targets and moving lens keep their original space.
+ */
+private class RailOutline(val width: Float, val height: Float, unit: Float) {
+    val path = Path()
+    private val r = minOf(width,height)*.5f
+    private val mid = height*.5f
+    private val straight = width-2f*r
+    private val segments = ceil(straight/(3f*unit)).toInt().coerceIn(1,220)
+    private val arc = 24
+    private val end = 2*arc+segments
+    private val xs = FloatArray(end+1)
+    private val ys = FloatArray(end+1)
+    private val resting = RoundRect(0f,0f,width,height,CornerRadius(r))
+    private var last: NavWaist? = null
+    init {
+        for (i in 0..arc) {
+            val theta = .5*PI*i/arc
+            val x = r*(1f-cos(theta).toFloat())
+            val y = mid-r+r*sin(theta).toFloat()
+            xs[i]=x
+            xs[end-i]=width-x
+            ys[i]=y
+            ys[end-i]=y
+        }
+        for (i in 1 until segments) {
+            xs[arc+i]=r+straight*i/segments
+            ys[arc+i]=mid
+        }
+    }
+
+    fun update(waist: NavWaist) {
+        if (last==waist) return
+        last=waist
+        path.reset()
+        if (waist.inset==0f || mid<=0f) {
+            path.addRoundRect(resting)
+            return
+        }
+        path.moveTo(0f,mid)
+        for (i in 0..end) {
+            val y = ys[i]*(1f-waist.pull(xs[i])/mid)
+            path.lineTo(xs[i],mid-y)
+        }
+        for (i in end downTo 0) {
+            val y = ys[i]*(1f-waist.pull(xs[i])/mid)
+            path.lineTo(xs[i],mid+y)
+        }
+        path.close()
+    }
+}
+
+internal fun Modifier.navRail(waist: State<NavWaist>, dark: Boolean, solid: Boolean,
+                              rim: Brush, lighting: Lighting?) = drawWithCache {
+    val rail = RailOutline(size.width,size.height,density)
+    val outline = Stroke(2.dp.toPx())
+    val edge = Stroke(1.32.dp.toPx())
+    val light = lighting?.let {
+        val angle = lightVector(it.tilt?.offset ?: Offset.Zero)
+        Brush.radialGradient(listOf(Color.White,Color.White.copy(.34f),Color.Transparent),
+            center = Offset(size.width*.5f,size.height*.5f) + Offset(angle.x*size.width*.48f,angle.y*size.height*.48f),
+            radius = (size.minDimension*1.2f).coerceAtLeast(1f))
+    }
+    val glint = Stroke(2.1.dp.toPx())
+    val shade = if (dark) Color.White.copy(.23f) else Color.Black.copy(.18f)
+    val flatLine = if (dark) Color(0xFF424245) else Color(0xFFDBDCE0)
+    onDrawWithContent {
+        rail.update(waist.value)
+        clipPath(rail.path) {
+            this@onDrawWithContent.drawContent()
+            if (solid) drawPath(rail.path,flatLine,style=edge)
+            else {
+                drawPath(rail.path,shade,style=outline)
+                drawPath(rail.path,rim,style=edge)
+                if (light != null) drawPath(rail.path,light,alpha=.82f,style=glint)
+            }
+        }
+    }
+}

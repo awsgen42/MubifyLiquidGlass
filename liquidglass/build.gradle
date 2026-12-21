@@ -1,0 +1,76 @@
+plugins {
+    id 'com.android.library'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+    id 'maven-publish'
+}
+
+group = 'studio.mubilabs'
+version = '0.21.0'
+
+android {
+    namespace 'studio.mubilabs.glass.live'
+    compileSdk 35
+    defaultConfig { minSdk 26 }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    testOptions { unitTests.includeAndroidResources = true }
+    publishing {
+        singleVariant('release') { withSourcesJar() }
+    }
+}
+
+dependencies {
+    api 'androidx.compose.runtime:runtime:1.7.6'
+    api 'androidx.compose.ui:ui:1.7.6'
+    api 'androidx.compose.foundation:foundation:1.7.6'
+    implementation 'androidx.compose.animation:animation-core:1.7.6'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.3'
+    implementation 'androidx.activity:activity-compose:1.9.3'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+
+// Keep the AAR, sources and module metadata together. The consumer example
+// resolves this directory as a Maven repository in an independent Gradle build.
+def stagingDirectory = layout.buildDirectory.dir('maven')
+publishing {
+    repositories {
+        maven {
+            name = 'staging'
+            url = stagingDirectory
+        }
+    }
+    publications {
+        release(MavenPublication) {
+            artifactId = 'liquidglass'
+            afterEvaluate { from components.release }
+            pom {
+                name = 'Mubify Liquid Glass'
+                description = 'Live glass surfaces, controls and navigation for Android Jetpack Compose.'
+                url = 'https://github.com/awsgen42/MubifyLiquidGlass'
+                scm {
+                    url = 'https://github.com/awsgen42/MubifyLiquidGlass'
+                    connection = 'scm:git:https://github.com/awsgen42/MubifyLiquidGlass.git'
+                }
+            }
+        }
+    }
+}
+
+tasks.register('bundleMaven', Zip) {
+    group = 'publishing'
+    description = 'Build a portable Maven repository for use without a package server.'
+    dependsOn 'publishReleasePublicationToStagingRepository'
+    from(stagingDirectory) { include "studio/mubilabs/liquidglass/${project.version}/**" }
+    archiveBaseName = 'mubify-liquidglass-maven'
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
