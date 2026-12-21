@@ -1,8 +1,8 @@
 # Mubify Liquid Glass downloads
 
-This branch holds the Maven files for the Android library and the installable Glass Lab demo. The [source, integration guide and examples](https://github.com/awsgen42/MubifyLiquidGlass/tree/main) are on `main`.
+This branch holds the Maven files for the Android library and the original 0.21 demo. The [source, integration guide and examples](https://github.com/awsgen42/MubifyLiquidGlass/tree/main) are on `main`.
 
-[Download Glass Lab 0.21 for Android](https://github.com/awsgen42/MubifyLiquidGlass/raw/refs/heads/maven/downloads/MubifyGlass-Lab-0.21.apk) · [Verify SHA-256](SHA256SUMS)
+[Download Glass Lab 0.24 for Android](https://glass.mubilabs.com/downloads/MubifyGlass-Lab-0.24.apk) · [APK checksums](https://glass.mubilabs.com/downloads/SHA256SUMS) · [Library checksums](SHA256SUMS)
 
 The APK is a development-signed demonstration for Android 8 and newer. Live blur requires Android 12 or newer and the full refraction shader requires Android 13 or newer with hardware acceleration.
 
@@ -22,7 +22,7 @@ exclusiveContent {
 Add the following line inside the app module's `dependencies` block.
 
 ```kotlin
-implementation("studio.mubilabs:liquidglass:0.21.1")
+implementation("studio.mubilabs:liquidglass:0.24.0")
 ```
 
 The module includes Gradle metadata, the POM, sources and checksums. For fixed builds, use this branch's full commit ID in place of `maven` at the end of the repository URL.
@@ -39,3 +39,7 @@ Use `implementation("studio.mubilabs:liquidglass:0.22.0")`. The new demo is link
 ## 0.23.0 — Optical Engine 2.0
 
 Use `implementation("studio.mubilabs:liquidglass:0.23.0")`. [Download the signed Glass Lab 0.23 demo](https://glass.mubilabs.com/downloads/MubifyGlass-Lab-0.23.apk) · [APK checksums](https://glass.mubilabs.com/downloads/SHA256SUMS).
+
+## 0.24.0 — Stretch navigation and optical rendering
+
+Use `implementation("studio.mubilabs:liquidglass:0.24.0")`. Hold and drag Search between Home and Profile in [Glass Lab](https://glass.mubilabs.com/downloads/MubifyGlass-Lab-0.24.apk). The shared renderer uses angle-dependent refraction, a clear-center shortcut and smaller sampling margins. See the [component guide](https://github.com/awsgen42/MubifyLiquidGlass/blob/main/docs/components.md) for details.
