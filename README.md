@@ -2,7 +2,7 @@
 
 Native Jetpack Compose components for Android. Draw a glass header, a swipeable navigation lens, switches, sliders, buttons and menus over a shared live backdrop. Your app owns the screen content, state and navigation.
 
-**[Download Glass Lab 0.21 for Android](https://github.com/awsgen42/MubifyLiquidGlass/raw/b2c54cb5ca8c8ec979b50987991f7ed6b86573b2/downloads/MubifyGlass-Lab-0.21.apk)** · [Checksums](https://github.com/awsgen42/MubifyLiquidGlass/blob/b2c54cb5ca8c8ec979b50987991f7ed6b86573b2/SHA256SUMS) · [Component guide](docs/components.md) · [Example app](consumer/src/main/kotlin/studio/mubilabs/glass/example/MainActivity.kt)
+**[Live component playground](https://glass.mubilabs.com/)** · **[Download Glass Lab 0.22 for Android](https://github.com/awsgen42/MubifyLiquidGlass/raw/maven/downloads/MubifyGlass-Lab-0.22.apk)** · [Checksums](https://github.com/awsgen42/MubifyLiquidGlass/blob/maven/SHA256SUMS) · [Component guide](docs/components.md) · [Example app](consumer/src/main/kotlin/studio/mubilabs/glass/example/MainActivity.kt)
 
 Try the development-signed demo on Android 8 or newer. Drag the bottom lens across the color grid, switch between Lens, Blur and Solid, or tap the title to adjust the header. For a clear bubble over a blurred track, set Nav blur to 5 dp and Bubble blur to 0 dp. The full GPU lens effect requires Android 13 or newer.
 
@@ -33,11 +33,11 @@ dependencyResolutionManagement {
 
 ```kotlin
 dependencies {
-    implementation("studio.mubilabs:liquidglass:0.21.1")
+    implementation("studio.mubilabs:liquidglass:0.22.0")
 }
 ```
 
-Sync Gradle and import the components from `studio.mubilabs.glass.live`. For a fixed snapshot of the Maven repository, replace the final `maven` path segment with [`b2c54cb5ca8c8ec979b50987991f7ed6b86573b2`](https://github.com/awsgen42/MubifyLiquidGlass/commit/b2c54cb5ca8c8ec979b50987991f7ed6b86573b2).
+Sync Gradle and import the components from `studio.mubilabs.glass.live`. The version is pinned to 0.22.0.
 
 <details>
 <summary>Groovy DSL</summary>
@@ -56,7 +56,7 @@ exclusiveContent {
 In the app module's `build.gradle`, inside `dependencies`:
 
 ```groovy
-implementation 'studio.mubilabs:liquidglass:0.21.1'
+implementation 'studio.mubilabs:liquidglass:0.22.0'
 ```
 </details>
 
@@ -107,7 +107,7 @@ Select `GlassMode.Solid` to request opaque plates on all supported versions. Har
 
 This project uses JDK 17, Android SDK 35, Gradle 8.10.2, Android Gradle Plugin 8.8.2, Kotlin 2.1.0 and Compose 1.7.6. Use the Compose compiler plugin matching your Kotlin version. Windows users can substitute `gradlew.bat` for `./gradlew`.
 
-To try local edits in another app, check out the project beside it. Replace the remote repository block with a top-level `includeBuild("../MubifyLiquidGlass")` in the consuming project's settings and keep the same dependency. To use the portable Maven ZIP instead, extract `liquidglass/build/distributions/mubify-liquidglass-maven-0.21.1.zip` into `vendor/mubify` in the consuming project and change the repository URL to `uri("vendor/mubify")`. The ZIP contains the AAR, sources, POM, Gradle metadata and checksums.
+To try local edits in another app, check out the project beside it. Replace the remote repository block with a top-level `includeBuild("../MubifyLiquidGlass")` in the consuming project's settings and keep the same dependency. To use the portable Maven ZIP instead, extract `liquidglass/build/distributions/mubify-liquidglass-maven-0.22.0.zip` into `vendor/mubify` in the consuming project and change the repository URL to `uri("vendor/mubify")`. The ZIP contains the AAR, sources, POM, Gradle metadata and checksums.
 
 | Directory | Purpose |
 | --- | --- |
@@ -137,3 +137,12 @@ The CPU shader checks and Robolectric tests cover different paths. Check scrolli
 ## License
 
 Mubify Liquid Glass is available under the [MIT License](LICENSE). Include the copyright and permission notice when redistributing the library. Third-party dependencies retain their own licenses.
+
+## What's new in 0.22.0
+
+- Clear controls use a refined refracting meniscus with softer specular light, keeping their centers neutral.
+- Refined navigation spring response and shared motion controls.
+- `LiquidGlassActionGroup`: independently actionable buttons on a single optical tray.
+- `LiquidGlassPageIndicator`: selectable page dots with a moving active bead.
+- `LiquidGlassStepper`: bounded integer controls with disabled endpoints.
+- The public web playground includes all three additions and Kotlin examples. It is a simulation, not the native AGSL renderer.

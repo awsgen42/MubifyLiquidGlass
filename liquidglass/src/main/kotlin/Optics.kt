@@ -142,7 +142,7 @@ half4 main(float2 xy) {
         float inner = 1.0 - t;
         float edge = inner * inner * inner * (1.0 + 3.0*t);
         float focus = 6.75 * t * inner * inner;
-        float2 uv = xy - n * (width * look.y * refraction * (0.47 + 0.068*facing) * edge);
+        float2 uv = xy - n * (width * look.y * refraction * (0.49 + 0.058*facing) * edge);
         float3 rgb = float3(scene.eval(uv).rgb);
         if ((tab || pressed) && refraction > 0.0 && dot(prism,prism) > 0.000001) {
             // Project the travel onto the curved face. The normal component
@@ -154,7 +154,7 @@ half4 main(float2 xy) {
             float visibility = axisDot*axisDot;
             float spread = (1.0 - smoothstep(0.18,1.0,t)) * visibility;
             float2 angle = 0.60*travel + 0.40*axisDot*n;
-            float span = (pressed ? 1.18 : 1.82) + 0.37*focus;
+            float span = (pressed ? 1.30 : 1.95) + 0.40*focus;
             float2 split = angle * (power*look.x*span*spread*refraction);
             if (dot(split,split)>0.0001)
                 rgb = dispersed(uv,rgb,split,smoothstep(0.0,0.36,power));
@@ -169,14 +169,14 @@ half4 main(float2 xy) {
         float wave = 1.0-smoothstep(0.0,1.30,abs(d-1.95));
         float lead = max(0.0,facing) * smoothstep(0.0,0.20,facing);
         float caustic = 1.0-smoothstep(0.0,0.14,abs(t-(0.29+0.058*facing)));
-        float highlight = (0.11 + 0.56*arc)*line + 0.41*lead*wave;
+        float highlight = (0.085 + 0.49*arc)*line + 0.34*lead*wave;
         highlight += caustic * focus * (0.035 + 0.12*arc + 0.085*lead);
         // A broader reflected lobe glides continuously past the narrower
         // inner caustic. The source stays neutral when the backdrop is flat.
         float grazing = 1.0 - incidence*incidence;
         float lobe = smoothstep(0.0,1.0,lead) * (0.30+0.70*grazing);
         float returnLight = 1.0 - smoothstep(0.0,0.24,abs(t-0.47+0.10*lead));
-        highlight += 0.14 * returnLight * lobe * focus;
+        highlight += 0.18 * returnLight * lobe * focus;
         return half4(half3(mix(rgb,float3(1.0),min(0.92,highlight*look.y))),1.0);
     }
 

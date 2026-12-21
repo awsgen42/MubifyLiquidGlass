@@ -131,3 +131,22 @@ Wrap the relevant subtree in the following composables. Range checks reject inva
 `effectiveGlassMode(GlassMode.Lens)` reports the OS capability ceiling. Android 13+ supports shader refraction, Android 12 supports backdrop blur and Android 8–11 use fallback rendering. Hardware acceleration is required for live backdrop effects. Clear controls can remain transparent on fallback paths. Request `GlassMode.Solid` explicitly for opaque plates.
 
 Pass `dark = true` to components on dark surfaces and choose contrasting colors for custom content. `glassAccent(dark)` returns the matching blue. Check text against the busiest part of a scrolling backdrop, test large fonts and screen reader labels, and expose a reduced-motion choice.
+
+## Shared glass controls (0.22.0)
+
+Mount inside `LiveGlassScene.controls`. The caller owns all state. Group actions are independent; page indicators select one index; steppers prevent values outside their inclusive range.
+
+```kotlin
+LiquidGlassActionGroup(listOf(
+    GlassGroupAction("Favorite", onFavorite) { ink ->
+        BasicText("♡", style = TextStyle(color = ink))
+    },
+    GlassGroupAction("More", onMore) { ink ->
+        BasicText("⋯", style = TextStyle(color = ink))
+    }
+))
+LiquidGlassPageIndicator(6, page, { page = it })
+LiquidGlassStepper(quantity, { quantity = it }, range = 0..10)
+```
+
+All three accept `dark` and `reducedMotion`. The shared tray uses the existing navigation track optics; group contact and page movement respect shared motion settings. Use the same Android fallback modes as the rest of the library.

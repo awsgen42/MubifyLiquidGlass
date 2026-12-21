@@ -325,6 +325,9 @@ fun GlassDemo() {
                                     Grid(Modifier.fillMaxWidth().height(280.dp).clip(RoundedCornerShape(22.dp)))
                                 }
                             }
+                            item {
+                                GlassGroupLab(dark, reduce, ink, GlassMode.valueOf(selected))
+                            }
                         }
                     },
                     controls = {
@@ -595,5 +598,38 @@ private fun Grid(modifier: Modifier) {
             drawLine(Color.White, Offset(i * step, 0f), Offset(i * step, size.height), 1.dp.toPx())
         for (i in 0..(size.height / step).toInt())
             drawLine(Color.White, Offset(0f, i * step), Offset(size.width, i * step), 1.dp.toPx())
+    }
+}
+
+@Composable
+private fun GlassGroupLab(dark: Boolean, reduce: Boolean, ink: Color, mode: GlassMode) {
+    var page by rememberSaveable { mutableIntStateOf(2) }
+    var value by rememberSaveable { mutableIntStateOf(5) }
+    var action by rememberSaveable { mutableStateOf("Ready") }
+    val bg = if (dark) Color(0xFF18283C) else Color(0xFFE5F0F4)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
+        Label("Glass controls", ink, 18, FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        LiveGlassScene(Modifier.fillMaxWidth().height(246.dp).clip(RoundedCornerShape(22.dp)),
+            mode = mode, background = bg, scene = {
+                Canvas(Modifier.fillMaxSize()) {
+                    val pitch = 30.dp.toPx()
+                    val line = if (dark) Color.White.copy(alpha=.12f) else Color(0xFF7A98A6).copy(alpha=.22f)
+                    for (i in 0..(size.width/pitch).toInt()) drawLine(line, Offset(i*pitch,0f), Offset(i*pitch,size.height), 1.dp.toPx())
+                    for (i in 0..(size.height/pitch).toInt()) drawLine(line, Offset(0f,i*pitch), Offset(size.width,i*pitch), 1.dp.toPx())
+                }
+            }, controls = {
+                Column(Modifier.align(Alignment.Center), horizontalAlignment=Alignment.CenterHorizontally,
+                    verticalArrangement=Arrangement.spacedBy(7.dp)) {
+                    LiquidGlassActionGroup(listOf(
+                        GlassGroupAction("Favorite", { action = "Favorited" }) { c -> Label("♡",c,25) },
+                        GlassGroupAction("Share", { action = "Share selected" }) { c -> Label("↗",c,25) },
+                        GlassGroupAction("Add", { action = "Added" }) { c -> Label("+",c,25) }
+                    ), dark=dark,reducedMotion=reduce)
+                    LiquidGlassPageIndicator(6,page,{ page=it },dark=dark,reducedMotion=reduce)
+                    LiquidGlassStepper(value,{ value=it },dark=dark,reducedMotion=reduce)
+                    Label("$action · Page ${page+1} · $value",ink,13,lines=1)
+                }
+            })
     }
 }
