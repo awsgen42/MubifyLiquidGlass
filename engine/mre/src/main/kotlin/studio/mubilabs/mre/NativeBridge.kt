@@ -29,7 +29,9 @@ internal const val CANCEL = 3
 /** A single UI-thread owner. No callbacks cross JNI and no per-frame array is allocated. */
 internal class Scene(private val kind: Int, initial: Float) {
     private val memory = ByteBuffer.allocateDirect(NativeBridge.capacity())
+    private val raw = FloatArray(32)
     private val frame = FloatArray(32)
+    private var optics = MreOptics()
     private var revision by mutableIntStateOf(0)
     // This callback and all state changes run on the UI thread. The render
     // worker copies the 24 push constants before leaving the callback.
@@ -46,7 +48,8 @@ internal class Scene(private val kind: Int, initial: Float) {
     val held get() = phase == HOLD
     init {
         NativeBridge.initialize(memory, initial.toInt(), initial)
-        NativeBridge.advance(memory, 0f, kind, target, RELEASE, false, frame)
+        NativeBridge.advance(memory, 0f, kind, target, RELEASE, false, raw)
+        optics.project(kind, raw, frame)
     }
 
     // Subscribe only the draw phase to native changes.
@@ -59,7 +62,11 @@ internal class Scene(private val kind: Int, initial: Float) {
         phase = command
         events.trySend(Unit)
     }
-    fun sync(value: Float, reduced: Boolean) {
+    fun sync(value: Float, reduced: Boolean, gains: MreOptics) {
+        if (optics != gains) {
+            optics = gains
+            publish()
+        }
         if (reduced != reduce) {
             reduce = reduced
             events.trySend(Unit)
@@ -68,6 +75,14 @@ internal class Scene(private val kind: Int, initial: Float) {
             lastExternal = value
             if (!held && target != value) input(value, TAP)
         }
+    }
+
+    // Both paths must redraw on an optical change, even after the native
+    // frame clock has settled and the next dirty mask would be zero.
+    private fun publish() {
+        optics.project(kind, raw, frame)
+        revision++
+        refresh()
     }
 
     suspend fun drive(refreshHz: Float, scale: MotionDurationScale?) {
@@ -83,12 +98,9 @@ internal class Scene(private val kind: Int, initial: Float) {
                 val rate = scale?.scaleFactor ?: 1f
                 val still = reduce || rate <= 0f || !rate.isFinite()
                 val active = NativeBridge.advance(memory, if (still) 0f else dt / rate,
-                    kind, target, phase, still, frame)
+                    kind, target, phase, still, raw)
                 if (!held) phase = RELEASE
-                if (frame[10] != 0f) {
-                    revision++
-                    refresh()
-                }
+                if (raw[10] != 0f) publish()
             } while (active)
         }
     }
@@ -97,9 +109,10 @@ internal class Scene(private val kind: Int, initial: Float) {
 @Composable internal fun rememberScene(kind: Int, value: Float, reduced: Boolean, onFrame: ((MreRenderer) -> Unit)?): Scene {
     val scene = remember(kind) { Scene(kind, value) }
     val view = LocalView.current
+    val gains = LocalMreOptics.current
     SideEffect {
         scene.onFrame = onFrame
-        scene.sync(value, reduced)
+        scene.sync(value, reduced, gains)
     }
     LaunchedEffect(scene, view) {
         scene.drive(view.display?.refreshRate ?: 60f, coroutineContext[MotionDurationScale])

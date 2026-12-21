@@ -1,18 +1,43 @@
-# Mubify Render Engine · Phase 04
+# Mubify Render Engine · Phase 05
 
-**[Download MRE Lab 0.4.0 ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-04/engine/downloads/MRE-Phase04-APK.zip)** · [Checksums](downloads/SHA256SUMS) · [Phase 03](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-03/engine) · [Stable library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+**[Download MRE Lab 0.5.0 ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-05/engine/downloads/MRE-Phase05-APK.zip)** · [Checksums](downloads/SHA256SUMS) · [Phase 04](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-04/engine) · [Stable library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-By MubiLabs. This experimental Android 8+ demo runs independently of the stable v0.24 library and its Maven artifacts. Extract the ZIP and install the development-signed APK. It uses the Phase 03 app ID, `studio.mubilabs.mre.demo`.
+By MubiLabs. This experimental Android 8+ demo runs independently of the stable v0.24 library and its Maven artifacts. Extract the ZIP and install the development-signed APK. It uses the Phase 04 app ID, `studio.mubilabs.mre.demo`.
+
+## Tune the glass
+
+Choose **Patterns → Show grid** and switch from **Clear** to **Vivid** to see how much the grid bends under Search and the slider thumb. Drag either control to see the color split and stretch. **Natural** restores the Phase 04 settings.
+
+<img width="265" src="previews/phase05-journal.png" alt="Journal with the Natural preset and live Optics panel"> <img width="265" src="previews/phase05-vivid.png" alt="Vivid preset bending the grid underneath the navigation bar and slider">
+
+Robolectric captures using the Canvas fallback. Device results depend on the selected backend.
+
+The **Optics** panel lets you adjust each effect from 0% to 150% on both Vulkan and Canvas. Changes reach both controls even when the springs are at rest.
+
+| Control | What changes | Clear | Natural | Vivid |
+| --- | --- | ---: | ---: | ---: |
+| Bend | Edge refraction and rail bending | 35% | 100% | 134% |
+| Lens | Magnification inside the lens, independent of scene zoom | 25% | 100% | 130% |
+| RGB | Color separation during motion | 0% | 100% | 150% |
+| Stretch | Elastic shape during a hold or swipe | 65% | 100% | 124% |
+
+**Reduce motion** suppresses RGB and Stretch. In Compose, scope [MreOptics](mre/src/main/kotlin/studio/mubilabs/mre/MreOptics.kt) to the controls you want to tune. Each gain accepts 0f through 1.5f and defaults to 1f.
+
+```kotlin
+CompositionLocalProvider(
+    LocalMreOptics provides MreOptics(
+        refraction = 1.2f, magnification = 1f, prism = 0.8f, stretch = 1.1f
+    )
+) {
+    // Place MreNavigation and MreSlider here.
+}
+```
 
 ## Try the optics
 
 **Journal** starts with a mountain sunrise. Swipe the artwork vertically to move its captions, contours and panels behind the two controls. The slider changes the zoom. **Auto pan** moves the scene until you pause or drag the background. Enabling Reduce motion stops the automatic movement.
 
 **Photo** opens the system picker. Drag to pan a selected image and use the slider for zoom. Selecting Photo again opens the picker for a replacement. The app decodes the selected photo locally with EXIF orientation correction, limits its long edge to 1,440 pixels and holds it in memory for the current scene. It requests no broad media permission. Changing scenes or recreating the activity clears the photo.
-
-<img width="265" src="previews/phase04-journal.png" alt="Journal before scrolling"> <img width="265" src="previews/phase04-scrolled.png" alt="Journal after scrolling with controls in the same positions">
-
-These are Robolectric captures using the Canvas fallback. Device results depend on the selected backend.
 
 Choose **Patterns** and then **Show grid**. Hold Search, drag toward Home and then reverse direction. Watch the grid at each end of the lens and the inward bend of the rail. Move the slider across the vertical lines. **Show waves** restores the artwork and ruler. Each tab selects a different palette.
 
@@ -100,6 +125,6 @@ bash scripts/test-vulkan.sh
 ../gradlew :mre-demo:testDebugUnitTest -PmreTestLib="$PWD/build/host/libmre_phase02.so"
 ```
 
-The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders ten images and checks for nonlocal texture samples inside each lens. Android swapchain behavior, driver performance and actual refresh rates require device testing.
+The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders twenty images and checks backdrop sampling, magnification, edge bending and motion dispersion on both controls. Android swapchain behavior, driver performance and actual refresh rates require device testing.
 
 [MIT](../LICENSE) · MubiLabs

@@ -105,7 +105,8 @@ private class Transmission {
         val band = minOf(if (nav) 12.5f else 8.5f, radius*.60f)
         val power = frame[7]
         val flex = frame[31]
-        val zoom = 1f - power*.26f
+        val magnification = frame[4] * (1f + frame[5])
+        val zoom = 1f - magnification*.26f
         val shift = flex*power
         val depth = power*(if (nav) 19f else 12.5f)
         val prism = frame[8] * (if (frame[3] < 0f) -1f else 1f)
@@ -152,7 +153,7 @@ private class Transmission {
                             val a = 3.8f*edge
                             val k = sqrt(2.25f+1.25f*a*a)
                             val ray = flow*a*(k-1f)/(k+a*a)
-                            val stretch = 1f/(zoom+.13f*power*edge)
+                            val stretch = 1f/(zoom+.13f*magnification*edge)
                             x = (sx + shift*(1.4f+1.8f*edge) - ux*ray)*stretch
                             y = (sy - uy*ray)*stretch
                             val rx = x - x.coerceIn(-axisX,axisX)

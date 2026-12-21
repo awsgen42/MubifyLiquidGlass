@@ -5,7 +5,7 @@ layout(location = 0) out vec4 color;
 layout(push_constant, std430) uniform Frame {
     vec4 view;   // extent in pixels, density, kind (0 navigation, 1 slider)
     vec4 state;  // logical position, expansion, optical lift, signed velocity
-    vec4 form;   // scale XY, inward depth / rail height, refraction
+    vec4 form;   // base optical power, zoom delta, inward depth, refraction
     vec4 light;  // dispersion, directional flex, dark mode, slider fill
     vec4 lens;   // center XY, size XY in the native layer's coordinate system
     vec4 backdrop; // UV offset XY and scale ZW of the shared artwork
@@ -123,7 +123,7 @@ void main() {
     // The leading side swells and the trailing side contracts. The signed
     // velocity is spring-driven, so a reversal passes through a symmetric lens.
     float slope = (nav ? 0.115 : 0.145) * flex / rx;
-    float aspect = 1.0 + slope * local.x;
+    float aspect = 1.0 + slope * clamp(local.x, -rx, rx);
     vec2 q = vec2(local.x, local.y / aspect);
     float radius = min(rx, ry);
     vec2 span = vec2(rx, ry) - radius;
@@ -158,7 +158,8 @@ void main() {
         // displacement. A convergent central field magnifies the background,
         // easing out before the rim where the ray exits toward the shoulders.
         float power = pc.form.w;
-        float zoom = power * (0.26 - 0.13 * edge);
+        // Keep center magnification independent of the edge deflection.
+        float zoom = pc.form.x * (1.0 + pc.form.y) * (0.26 - 0.13 * edge);
         vec2 point = p - local * zoom;
         point += ray * (nav ? 19.0 : 12.5);
         point.x -= flex * power * (1.4 + 1.8 * edge);

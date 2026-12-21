@@ -414,7 +414,8 @@ struct Control {
         float f[mre::Engine::kFrameSize]{};
         for (int i=0; i<frames; ++i) engine.step(1.f/60,kind,target,phase,false,f);
         return {width, kind == 0 ? 212.f : 144.f, 2.f, float(kind),
-                f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7],
+                // Match the six vec4s sent by packFrame with default optics.
+                f[0], f[1], f[2], f[3], f[7], 0.f, f[6], f[7],
                 f[8], f[31], float(dark), f[19], f[22], f[23], f[24], f[25]};
     }
 };
@@ -461,6 +462,63 @@ void verifyDisplacement(const Image& a, const Image& b, const Push& pc) {
               << " nonlocal samples, " << leaked << " changed outside lens bounds" << std::endl;
     check(displaced > 30, "no measurable backdrop displacement");
     check(leaked == 0, "backdrop leaks outside the lens");
+}
+
+int difference(Pixel a, Pixel b) {
+    return std::max({std::abs(a.r-b.r), std::abs(a.g-b.g), std::abs(a.b-b.b)});
+}
+
+// Apply one control at a time to an identical, stationary held pose. The
+// slider fill also bends, so sample the clear interior above its track.
+void verifyOptics(Offscreen& renderer, const Image& grid, Push held, Push moving) {
+    const bool nav = held[3] == 0;
+    auto sweep = [&](float refraction, float magnification) {
+        auto p = held;
+        p[9] = magnification - 1.f;
+        p[11] = p[8] * refraction;
+        return renderer.draw(p);
+    };
+    const auto flat = sweep(0,0);
+    const auto bevel = sweep(1.5f,0);
+    const auto zoom = sweep(0,1.5f);
+    capture(flat,nav?"nav-flat.ppm":"slider-flat.ppm",false,&grid);
+    capture(bevel,nav?"nav-bevel.ppm":"slider-bevel.ppm",false,&grid);
+    capture(zoom,nav?"nav-zoom.ppm":"slider-zoom.ppm",false,&grid);
+    const float cx = nav ? 10 + held[16]*(width-20) : 72 + held[16]*(width-144);
+    const float cy = held[1]/2 - (nav ? 0.f : 3.3f*held[6]);
+    const float radius = (nav ? 68.f : 36.f) * held[19];
+    unsigned magnified = 0, refracted = 0;
+    for (size_t i=0; i<flat.size(); ++i) {
+        const float dx = std::abs(i%width + .5f - cx);
+        const float dy = cy - (i/width + .5f);
+        if (dx < 25 && dy > 13 && dy < 20) {
+            check(difference(flat[i],bevel[i]) < 3, "refraction changed the clear center");
+            magnified += difference(flat[i],zoom[i]) >= 20;
+        }
+        if (dx < 20 && dy > radius-12 && dy < radius-2)
+            refracted += difference(flat[i],bevel[i]) >= 20;
+    }
+    check(magnified > 8, "magnification did not change central samples");
+    check(refracted > 8, "refraction did not change edge samples");
+
+    // Change only the dispersion coefficient for the very same frame.
+    check(held[12] == 0 && moving[12] > 0, "dispersion must follow motion");
+    moving[22] = moving[23] = 1;
+    moving[12] *= 1.5f;
+    const auto prism = renderer.draw(moving);
+    moving[12] = 0;
+    const auto clear = renderer.draw(moving);
+    capture(prism,nav?"nav-prism.ppm":"slider-prism.ppm",false,&grid);
+    unsigned separated = 0;
+    for (size_t i=0; i<prism.size(); ++i) {
+        check(prism[i].a == clear[i].a, "dispersion changed coverage");
+        const int red = prism[i].r - clear[i].r;
+        const int blue = prism[i].b - clear[i].b;
+        separated += std::abs(red - blue) >= 20;
+    }
+    check(separated > 15, "motion prism did not separate red and blue");
+    std::cout << (nav?"Navigation":"Slider") << ": " << magnified << " center, "
+              << refracted << " bevel, " << separated << " prism pixels" << std::endl;
 }
 } // namespace
 
@@ -513,5 +571,7 @@ int main() {
     capture(high, "slider-disabled.ppm", false, &grid);
     verifyDisplacement(navBands, navGrid, navPush);
     verifyDisplacement(sliderBands, sliderGrid, sliderPush);
-    std::cout << "PASS: ten offscreen frames, premultiplied alpha, lens motion and bitmap projection\n";
+    verifyOptics(renderer,grid,navPush,moving);
+    verifyOptics(renderer,grid,sliderPush,slider.sample(.3f,E::Drag,2));
+    std::cout << "PASS: 20 offscreen frames, alpha, motion, projection and independent optics\n";
 }

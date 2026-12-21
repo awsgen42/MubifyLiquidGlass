@@ -24,6 +24,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import studio.mubilabs.mre.MreBackdrop
+import studio.mubilabs.mre.LocalMreOptics
+import studio.mubilabs.mre.MreOptics
 import studio.mubilabs.mre.MreNavigation
 import studio.mubilabs.mre.MreSlider
 import studio.mubilabs.mre.MreRenderer
@@ -66,6 +68,7 @@ private fun RoundAction(icon: String, name: String, ink: Color, paper: Color, ac
 
 @Composable
 private fun Lab(dark: Boolean, theme: () -> Unit) {
+    var tuning by rememberSaveable(stateSaver=opticalState) { mutableStateOf(MreOptics()) }
     var userTab by rememberSaveable { mutableIntStateOf(1) }
     var userIntensity by rememberSaveable { mutableFloatStateOf(.65f) }
     var reduced by rememberSaveable { mutableStateOf(false) }
@@ -124,6 +127,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         Label("By MubiLabs",muted,12,FontWeight.Medium)
                     }
                     RoundAction("reset","Reset controls",ink,surface) {
+                        tuning=MreOptics()
                         userTab=1
                         userIntensity=.65f
                         reduced=false
@@ -142,7 +146,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(accent,CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Label("PHASE 04",accent,11,FontWeight.Bold,spacing=1.6f)
+                    Label("PHASE 05",accent,11,FontWeight.Bold,spacing=1.6f)
                 }
                 Label("Live glass",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
                 Spacer(Modifier.height(14.dp))
@@ -159,58 +163,65 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 photoError?.let { Label(it,muted,13,modifier=Modifier.padding(vertical=6.dp)) }
                 Spacer(Modifier.height(12.dp))
             }
-            if (mode == 2) {
-                // Keep all three palettes resident for repeated tab changes.
-                val art = remember(dark,grid) {
-                    if (grid) listOf(opticalGrid(dark,false)) else List(3) { ocean(it,dark) }
-                }
-                val scale = remember(dark,grid) { if (grid) opticalGrid(dark,true) else scaleArt(dark) }
-                MreBackdrop(art[if (grid) 0 else selected],
-                    Modifier.fillMaxWidth().clip(radius).border(1.dp, outline.copy(.43f), radius),
-                    waveCrop(intensity)) {
-                    Column {
-                        Row(Modifier.fillMaxWidth().padding(start=18.dp,end=12.dp,top=7.dp),
-                            verticalAlignment=Alignment.CenterVertically) {
-                            Label("Navigation",ink,18,FontWeight.SemiBold,Modifier.weight(1f),-.45f)
-                            Box(Modifier.heightIn(min=44.dp).clip(CircleShape)
-                                .clickable(enabled=!running,role=Role.Button) { grid = !grid },
-                                contentAlignment=Alignment.Center) {
-                                Label(if(grid) "Show waves" else "Show grid",accent,13,FontWeight.SemiBold,
-                                    Modifier.background(surface.copy(.93f),CircleShape)
-                                        .padding(horizontal=14.dp,vertical=7.dp))
+            CompositionLocalProvider(LocalMreOptics provides tuning) {
+                if (mode == 2) {
+                    // Keep all three palettes resident for repeated tab changes.
+                    val art = remember(dark,grid) {
+                        if (grid) listOf(opticalGrid(dark,false)) else List(3) { ocean(it,dark) }
+                    }
+                    val scale = remember(dark,grid) { if (grid) opticalGrid(dark,true) else scaleArt(dark) }
+                    MreBackdrop(art[if (grid) 0 else selected],
+                        Modifier.fillMaxWidth().clip(radius).border(1.dp, outline.copy(.43f), radius),
+                        waveCrop(intensity)) {
+                        Column {
+                            Row(Modifier.fillMaxWidth().padding(start=18.dp,end=12.dp,top=7.dp),
+                                verticalAlignment=Alignment.CenterVertically) {
+                                Label("Navigation",ink,18,FontWeight.SemiBold,Modifier.weight(1f),-.45f)
+                                Box(Modifier.heightIn(min=44.dp).clip(CircleShape)
+                                    .clickable(enabled=!running,role=Role.Button) { grid = !grid },
+                                    contentAlignment=Alignment.Center) {
+                                    Label(if(grid) "Show waves" else "Show grid",accent,13,FontWeight.SemiBold,
+                                        Modifier.background(surface.copy(.93f),CircleShape)
+                                            .padding(horizontal=14.dp,vertical=7.dp))
+                                }
                             }
+                            Spacer(Modifier.height(5.dp))
+                            MreNavigation(tabs,selected,{ if (!running) userTab=it }, Modifier.padding(horizontal=12.dp),
+                                dark=dark,reducedMotion=reduced,preferVulkan=vulkan,enabled=!running,
+                                onFrame=counters.navbarFrame, onRenderer={navBackend=it}) { i,color -> Symbol(tabs[i],color,Modifier.size(25.dp)) }
+                            Spacer(Modifier.height(24.dp))
                         }
-                        Spacer(Modifier.height(5.dp))
-                        MreNavigation(tabs,selected,{ if (!running) userTab=it }, Modifier.padding(horizontal=12.dp),
-                            dark=dark,reducedMotion=reduced,preferVulkan=vulkan,enabled=!running,
-                            onFrame=counters.navbarFrame, onRenderer={navBackend=it}) { i,color -> Symbol(tabs[i],color,Modifier.size(25.dp)) }
-                        Spacer(Modifier.height(24.dp))
                     }
+                    if (!running) Label("Drag the lens to bend the lines beneath it.",muted,13,
+                        modifier=Modifier.padding(start=5.dp,top=8.dp,bottom=14.dp))
+                    else Spacer(Modifier.height(10.dp))
+                    Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)
+                        .padding(top=18.dp,bottom=10.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Label(if(grid) "Grid intensity" else "Wave intensity",ink,17,FontWeight.SemiBold,Modifier.weight(1f),-.25f)
+                            Label("${(intensity*100).roundToInt()}%",accent,15,FontWeight.SemiBold,
+                                Modifier.background(wash,CircleShape).padding(horizontal=12.dp,vertical=6.dp))
+                        }
+                        MreBackdrop(scale, Modifier.padding(horizontal=10.dp,vertical=6.dp).fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp)), if (grid) waveCrop(intensity)
+                            else androidx.compose.ui.geometry.Rect(0f,0f,1f,1f)) {
+                            MreSlider(intensity,{ if (!running) userIntensity=it },"Intensity",
+                                dark=dark,reducedMotion=reduced,preferVulkan=vulkan,enabled=!running,
+                                onFrame=counters.sliderFrame, onRenderer={sliderBackend=it})
+                        }
+                    }
+                } else {
+                    val bitmap = chosen ?: remember(dark) { journal(dark) }
+                    LiveStage(bitmap, mode==1, dark, reduced, playing, { playing=it },
+                        selected,intensity,vulkan,running,counters,
+                        { if (!running) userTab=it },{ if (!running) userIntensity=it },
+                        { navBackend=it },{ sliderBackend=it })
                 }
-                if (!running) Label("Drag the lens to bend the lines beneath it.",muted,13,
-                    modifier=Modifier.padding(start=5.dp,top=8.dp,bottom=14.dp))
-                else Spacer(Modifier.height(10.dp))
-                Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)
-                    .padding(top=18.dp,bottom=10.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Label(if(grid) "Grid intensity" else "Wave intensity",ink,17,FontWeight.SemiBold,Modifier.weight(1f),-.25f)
-                        Label("${(intensity*100).roundToInt()}%",accent,15,FontWeight.SemiBold,
-                            Modifier.background(wash,CircleShape).padding(horizontal=12.dp,vertical=6.dp))
-                    }
-                    MreBackdrop(scale, Modifier.padding(horizontal=10.dp,vertical=6.dp).fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp)), if (grid) waveCrop(intensity)
-                        else androidx.compose.ui.geometry.Rect(0f,0f,1f,1f)) {
-                        MreSlider(intensity,{ if (!running) userIntensity=it },"Intensity",
-                            dark=dark,reducedMotion=reduced,preferVulkan=vulkan,enabled=!running,
-                            onFrame=counters.sliderFrame, onRenderer={sliderBackend=it})
-                    }
-                }
-            } else {
-                val bitmap = chosen ?: remember(dark) { journal(dark) }
-                LiveStage(bitmap, mode==1, dark, reduced, playing, { playing=it },
-                    selected,intensity,vulkan,running,counters,
-                    { if (!running) userTab=it },{ if (!running) userIntensity=it },
-                    { navBackend=it },{ sliderBackend=it })
+            }
+            if (!running) {
+                if (mode == 2) Spacer(Modifier.height(12.dp))
+                OpticsPanel(tuning,dark,reduced) { tuning=it }
+                Spacer(Modifier.height(12.dp))
             }
             if (!running) {
                 Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)) {

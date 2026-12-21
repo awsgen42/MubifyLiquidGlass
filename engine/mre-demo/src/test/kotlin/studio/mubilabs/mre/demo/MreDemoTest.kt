@@ -84,8 +84,35 @@ class MreDemoTest {
         assertTrue(before.indices.count { before[it] != after[it] } > before.size/6)
         assertTrue(sliderBefore.indices.count { sliderBefore[it] != sliderAfter[it] } > sliderBefore.size/6)
         lens.assertIsSelected()
-        onNodeWithText("Reduce motion").performClick()
+        onNodeWithText("Reduce motion").performScrollTo().performClick()
         onNodeWithText("Auto pan").assertIsNotEnabled()
+        Unit
+    }
+
+    @Test fun presetsAndGainsRefreshBothSettledSurfaces() = with(ui) {
+        onNodeWithText("Patterns").performClick()
+        onNodeWithText("Show grid").performClick()
+        val y = tab("Search").fetchSemanticsNode().boundsInWindow.center.y
+        val sy = onNodeWithContentDescription("Intensity").fetchSemanticsNode().boundsInWindow.center.y
+        val initial = capture("natural",y)
+        val initialSlider = capture("natural-thumb",sy)
+        onNodeWithText("Vivid").performClick().assertIsSelected()
+        val vivid = capture("vivid",y)
+        val vividSlider = capture("vivid-thumb",sy)
+        assertTrue(initial.indices.count { initial[it] != vivid[it] } > 200)
+        assertTrue(initialSlider.indices.count { initialSlider[it] != vividSlider[it] } > 50)
+        onNodeWithText("Natural").performClick()
+        for ((tabName,name) in listOf("Bend" to "Refraction", "Lens" to "Magnification",
+            "RGB" to "Prism RGB", "Stretch" to "Stretch")) {
+            onNodeWithText(tabName).performScrollTo().performClick()
+            val control = onNodeWithContentDescription("$name strength")
+            control.performSemanticsAction(SemanticsActions.SetProgress) { it(1.5f) }
+            assertEquals(1.5f,control.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current,.001f)
+            control.performSemanticsAction(SemanticsActions.SetProgress) { it(0f) }
+            assertEquals(0f,control.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current,.001f)
+        }
+        onNodeWithText("Natural").performScrollTo().performClick().assertIsSelected()
+        tab("Search").assertIsSelected()
         Unit
     }
 
