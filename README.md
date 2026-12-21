@@ -30,3 +30,8 @@ The module includes Gradle metadata, the POM, sources and checksums. For fixed b
 ## License
 
 Mubify Liquid Glass is available under the [MIT License](LICENSE). Include the copyright and permission notice when redistributing the library. Third-party dependencies retain their own licenses.
+
+
+## 0.22.0
+
+Use `implementation("studio.mubilabs:liquidglass:0.22.0")`. The new demo is linked from the [public playground](https://glass.mubilabs.com/).
