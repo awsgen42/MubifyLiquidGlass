@@ -35,3 +35,7 @@ Mubify Liquid Glass is available under the [MIT License](LICENSE). Include the c
 ## 0.22.0
 
 Use `implementation("studio.mubilabs:liquidglass:0.22.0")`. The new demo is linked from the [public playground](https://glass.mubilabs.com/).
+
+## 0.23.0 — Optical Engine 2.0
+
+Use `implementation("studio.mubilabs:liquidglass:0.23.0")`. [Download the signed Glass Lab 0.23 demo](https://glass.mubilabs.com/downloads/MubifyGlass-Lab-0.23.apk) · [APK checksums](https://glass.mubilabs.com/downloads/SHA256SUMS).
