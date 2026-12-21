@@ -2,7 +2,7 @@
 
 Native Jetpack Compose components for Android. Draw a glass header, a swipeable navigation lens, switches, sliders, buttons and menus over a shared live backdrop. Your app owns the screen content, state and navigation.
 
-**[Live component playground](https://glass.mubilabs.com/)** · **[Download Glass Lab 0.22 for Android](https://github.com/awsgen42/MubifyLiquidGlass/raw/maven/downloads/MubifyGlass-Lab-0.22.apk)** · [Checksums](https://github.com/awsgen42/MubifyLiquidGlass/blob/maven/SHA256SUMS) · [Component guide](docs/components.md) · [Example app](consumer/src/main/kotlin/studio/mubilabs/glass/example/MainActivity.kt)
+**[Live component playground](https://glass.mubilabs.com/)** · **[Download Glass Lab 0.22 for Android](https://glass.mubilabs.com/downloads/MubifyGlass-Lab-0.22.apk)** · [APK SHA-256](https://glass.mubilabs.com/downloads/SHA256SUMS) · [Library checksums](https://github.com/awsgen42/MubifyLiquidGlass/blob/maven/SHA256SUMS) · [Component guide](docs/components.md) · [Example app](consumer/src/main/kotlin/studio/mubilabs/glass/example/MainActivity.kt)
 
 Try the development-signed demo on Android 8 or newer. Drag the bottom lens across the color grid, switch between Lens, Blur and Solid, or tap the title to adjust the header. For a clear bubble over a blurred track, set Nav blur to 5 dp and Bubble blur to 0 dp. The full GPU lens effect requires Android 13 or newer.
 
@@ -146,3 +146,6 @@ Mubify Liquid Glass is available under the [MIT License](LICENSE). Include the c
 - `LiquidGlassPageIndicator`: selectable page dots with a moving active bead.
 - `LiquidGlassStepper`: bounded integer controls with disabled endpoints.
 - The public web playground includes all three additions and Kotlin examples. It is a simulation, not the native AGSL renderer.
+
+
+The v0.22 demo APK is development-signed (debug), intended for evaluation.
