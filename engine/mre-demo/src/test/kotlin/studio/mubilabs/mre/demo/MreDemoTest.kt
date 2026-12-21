@@ -44,6 +44,26 @@ class MreDemoTest {
         assertEquals(.42f,slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current,.001f)
     }
 
+    @Test fun gridChangesBothSurfacesAndFallbackNeverInventsAnFpsScore() = with(ui) {
+        val y = tab("Search").fetchSemanticsNode().boundsInWindow.center.y
+        val slider = onNodeWithContentDescription("Intensity")
+        val sy = slider.fetchSemanticsNode().boundsInWindow.center.y
+        val waves = capture("waves", y)
+        val scale = capture("ticks", sy)
+        onNodeWithText("Show grid").performClick()
+        onNodeWithText("Show waves").assertExists()
+        val grid = capture("grid", y)
+        val marks = capture("grid-slider", sy)
+        assertTrue(waves.indices.count { waves[it] != grid[it] } > waves.size / 4)
+        assertTrue(scale.indices.count { scale[it] != marks[it] } > scale.size / 4)
+        tab("Search").assertIsSelected()
+        onNodeWithText("Compare Vulkan and Canvas").performScrollTo().assertIsNotEnabled()
+        onNodeWithText("Both controls need Vulkan. Toggle rendering to retry.").assertExists()
+        onAllNodesWithText("— FPS").assertCountEquals(2)
+        capture("comparison", sy)
+        Unit
+    }
+
     @Test fun swipeAndTapSelectOneTabAtATime() {
         val search = tab("Search").assertIsSelected()
         val profile = tab("Profile").assertIsNotSelected()

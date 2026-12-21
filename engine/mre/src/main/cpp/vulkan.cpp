@@ -1,4 +1,4 @@
-// Phase 02. The owner serializes creation, drawing and disposal on its render
+// Phase 03. The owner serializes creation, drawing and disposal on its render
 // thread. No View, SurfaceTexture or JNI local reference is retained here.
 #define VK_USE_PLATFORM_ANDROID_KHR 1
 #include <android/native_window.h>
@@ -13,7 +13,7 @@
 
 namespace mre {
 namespace {
-constexpr uint32_t kPushBytes = 20 * sizeof(float);
+constexpr uint32_t kPushBytes = 24 * sizeof(float);
 constexpr uint64_t kWaitNs = 250'000'000; // Never block the render thread indefinitely on acquire.
 constexpr uint32_t kSlots = 2;
 
@@ -50,7 +50,24 @@ bool surfaceFormat(VkPhysicalDevice gpu, VkSurfaceKHR surface, VkSurfaceFormatKH
     return false;
 }
 
+// One host-visible transfer buffer per flight slot. Reusing it needs only
+// the matching submission fence, including during consecutive bitmap updates.
+struct Upload {
+    VkBuffer buffer{};
+    VkDeviceMemory memory{};
+    void* mapped{};
+    VkDeviceSize bytes{};
+    bool coherent{};
+    void clear(VkDevice device) {
+        if (mapped) vkUnmapMemory(device, memory);
+        if (buffer) vkDestroyBuffer(device, buffer, nullptr);
+        if (memory) vkFreeMemory(device, memory, nullptr);
+        *this = {};
+    }
+};
+
 struct Slot {
+    Upload upload{};
     VkCommandBuffer commands{};
     VkSemaphore acquired{};
     VkFence submitted{};
@@ -68,10 +85,33 @@ class Renderer {
 public:
     bool init(ANativeWindow* source);
     bool draw(const float* push);
+    bool stage(const void* data, uint32_t width, uint32_t height, uint32_t stride);
+    // If a queued frame races the asynchronous UI fallback, never reuse a
+    // partially initialized image, a lost swapchain or an unsignaled fence.
+    bool failed{};
     ~Renderer();
 private:
     bool chooseDevice();
     bool createPipeline();
+    bool createDescriptors();
+    bool makeTexture(uint32_t width, uint32_t height);
+    bool makeUpload(Upload& staging, VkDeviceSize bytes);
+    void copyTexture(VkCommandBuffer cmd) const;
+    void clearTexture();
+    uint32_t memoryType(uint32_t mask, VkMemoryPropertyFlags required,
+                        VkMemoryPropertyFlags preferred) const;
+    VkPhysicalDeviceMemoryProperties memoryProps{};
+    uint32_t imageLimit{};
+    VkDescriptorSetLayout setLayout{};
+    VkDescriptorPool descriptors{};
+    VkDescriptorSet backdrop{};
+    VkSampler sampler{};
+    VkImage image{};
+    VkImageView texture{};
+    VkDeviceMemory imageMemory{};
+    VkExtent2D textureExtent{};
+    bool uploaded{};
+    bool pendingUpload{};
     bool createChain(uint32_t width, uint32_t height);
     void clearChain();
     bool record(VkCommandBuffer cmd, const Target& dst, const float* push) const;
@@ -154,7 +194,7 @@ bool Renderer::init(ANativeWindow* source) {
     auto sc = info<VkAndroidSurfaceCreateInfoKHR>(VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR);
     sc.window = window;
     if (!ok(vkCreateAndroidSurfaceKHR(instance, &sc, nullptr, &surface), "Android surface") ||
-        !chooseDevice() || !createPipeline()) return false;
+        !chooseDevice() || !createDescriptors() || !createPipeline()) return false;
 
     auto pc = info<VkCommandPoolCreateInfo>(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO);
     pc.queueFamilyIndex = family;
@@ -173,6 +213,190 @@ bool Renderer::init(ANativeWindow* source) {
             !ok(vkCreateFence(device, &fence, nullptr, &slot.submitted), "submit fence")) return false;
     }
     return true;
+}
+
+bool Renderer::createDescriptors() {
+    VkFormatProperties props{};
+    vkGetPhysicalDeviceFormatProperties(gpu, VK_FORMAT_R8G8B8A8_UNORM, &props);
+    constexpr VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+        VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    if ((props.optimalTilingFeatures & need) != need) return false;
+    vkGetPhysicalDeviceMemoryProperties(gpu, &memoryProps);
+    VkPhysicalDeviceProperties limits{};
+    vkGetPhysicalDeviceProperties(gpu, &limits);
+    imageLimit = limits.limits.maxImageDimension2D;
+    const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                               1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    auto sl = info<VkDescriptorSetLayoutCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+    sl.bindingCount = 1;
+    sl.pBindings = &binding;
+    if (!ok(vkCreateDescriptorSetLayout(device, &sl, nullptr, &setLayout), "backdrop layout"))
+        return false;
+    const VkDescriptorPoolSize size{binding.descriptorType, 1};
+    auto dp = info<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
+    dp.maxSets = dp.poolSizeCount = 1;
+    dp.pPoolSizes = &size;
+    if (!ok(vkCreateDescriptorPool(device, &dp, nullptr, &descriptors), "backdrop pool"))
+        return false;
+    auto set = info<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
+    set.descriptorPool = descriptors;
+    set.descriptorSetCount = 1;
+    set.pSetLayouts = &setLayout;
+    if (!ok(vkAllocateDescriptorSets(device, &set, &backdrop), "backdrop set")) return false;
+    auto sc = info<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
+    sc.magFilter = sc.minFilter = VK_FILTER_LINEAR;
+    sc.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    sc.addressModeU = sc.addressModeV = sc.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    return ok(vkCreateSampler(device, &sc, nullptr, &sampler), "backdrop sampler");
+}
+
+uint32_t Renderer::memoryType(uint32_t mask, VkMemoryPropertyFlags required,
+                              VkMemoryPropertyFlags preferred) const {
+    uint32_t fallback = UINT32_MAX;
+    for (uint32_t i = 0; i < memoryProps.memoryTypeCount; ++i) {
+        const auto flags = memoryProps.memoryTypes[i].propertyFlags;
+        if (!(mask & (1U << i)) || (flags & required) != required) continue;
+        if ((flags & preferred) == preferred) return i;
+        fallback = i;
+    }
+    return fallback;
+}
+
+void Renderer::clearTexture() {
+    if (texture) vkDestroyImageView(device, texture, nullptr);
+    if (image) vkDestroyImage(device, image, nullptr);
+    if (imageMemory) vkFreeMemory(device, imageMemory, nullptr);
+    texture = VK_NULL_HANDLE;
+    image = VK_NULL_HANDLE;
+    imageMemory = VK_NULL_HANDLE;
+    textureExtent = {};
+    uploaded = pendingUpload = false;
+}
+
+bool Renderer::makeTexture(uint32_t width, uint32_t height) {
+    if (texture) {
+        // Replacing the descriptor is only necessary on a size change. Do
+        // not touch it until all earlier reads from both slots are complete.
+        VkFence readers[kSlots]{};
+        for (uint32_t i = 0; i < kSlots; ++i) readers[i] = slots[i].submitted;
+        if (!ok(vkWaitForFences(device, kSlots, readers, VK_TRUE, kWaitNs), "resize image"))
+            return false;
+        clearTexture();
+    }
+    auto create = info<VkImageCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO);
+    create.imageType = VK_IMAGE_TYPE_2D;
+    create.format = VK_FORMAT_R8G8B8A8_UNORM;
+    create.extent = {width, height, 1};
+    create.mipLevels = create.arrayLayers = 1;
+    create.samples = VK_SAMPLE_COUNT_1_BIT;
+    create.tiling = VK_IMAGE_TILING_OPTIMAL;
+    create.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    create.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    if (!ok(vkCreateImage(device, &create, nullptr, &image), "backdrop image")) return false;
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device, image, &requirements);
+    auto mem = info<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+    mem.allocationSize = requirements.size;
+    mem.memoryTypeIndex = memoryType(requirements.memoryTypeBits, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (mem.memoryTypeIndex == UINT32_MAX ||
+        !ok(vkAllocateMemory(device, &mem, nullptr, &imageMemory), "image memory") ||
+        !ok(vkBindImageMemory(device, image, imageMemory, 0), "bind image")) return false;
+
+    auto view = info<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = create.format;
+    view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    view.image = image;
+    if (!ok(vkCreateImageView(device, &view, nullptr, &texture), "texture view")) return false;
+    VkDescriptorImageInfo spec{sampler, texture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    auto write = info<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+    write.dstSet = backdrop;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &spec;
+    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    textureExtent = {width, height};
+    return true;
+}
+
+bool Renderer::makeUpload(Upload& staging, VkDeviceSize bytes) {
+    if (staging.bytes >= bytes) return true;
+    staging.clear(device);
+    auto create = info<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
+    create.size = bytes;
+    create.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    create.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (!ok(vkCreateBuffer(device, &create, nullptr, &staging.buffer), "upload buffer"))
+        return false;
+    VkMemoryRequirements req{};
+    vkGetBufferMemoryRequirements(device, staging.buffer, &req);
+    auto mem = info<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
+    mem.allocationSize = req.size;
+    mem.memoryTypeIndex = memoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                     VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if (mem.memoryTypeIndex == UINT32_MAX ||
+        !ok(vkAllocateMemory(device, &mem, nullptr, &staging.memory), "upload memory") ||
+        !ok(vkBindBufferMemory(device, staging.buffer, staging.memory, 0), "bind upload") ||
+        !ok(vkMapMemory(device, staging.memory, 0, VK_WHOLE_SIZE, 0, &staging.mapped), "map upload"))
+        return false;
+    staging.coherent = (memoryProps.memoryTypes[mem.memoryTypeIndex].propertyFlags &
+                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) != 0;
+    staging.bytes = bytes;
+    return true;
+}
+
+bool Renderer::stage(const void* data, uint32_t width, uint32_t height, uint32_t stride) {
+    if (!data || !width || !height || width > imageLimit || height > imageLimit ||
+        width > stride / 4 || size_t(stride) > SIZE_MAX / height)
+        return false;
+    if ((width != textureExtent.width || height != textureExtent.height) &&
+        !makeTexture(width, height)) return false;
+    auto& slot = slots[cursor];
+    if (!ok(vkWaitForFences(device, 1, &slot.submitted, VK_TRUE, kWaitNs), "upload wait"))
+        return false;
+    auto& staging = slot.upload;
+    const size_t row = size_t(width) * 4;
+    if (!makeUpload(staging, row * height)) return false;
+    auto* dst = static_cast<uint8_t*>(staging.mapped);
+    const auto* src = static_cast<const uint8_t*>(data);
+    if (row == stride) std::memcpy(dst, src, row * height);
+    else for (size_t y = 0; y < height; ++y)
+        std::memcpy(dst + y * row, src + y * stride, row);
+    if (!staging.coherent) {
+        auto range = info<VkMappedMemoryRange>(VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE);
+        range.memory = staging.memory;
+        range.size = VK_WHOLE_SIZE;
+        if (!ok(vkFlushMappedMemoryRanges(device, 1, &range), "flush upload")) return false;
+    }
+    pendingUpload = true;
+    return true;
+}
+
+void Renderer::copyTexture(VkCommandBuffer cmd) const {
+    // A single graphics queue orders transfers and draws. Subsequent updates
+    // wait for previous fragment reads before overwriting the resident image.
+    auto barrier = info<VkImageMemoryBarrier>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
+    barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    barrier.image = image;
+    barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    barrier.oldLayout = uploaded ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+    barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.srcAccessMask = uploaded ? VK_ACCESS_SHADER_READ_BIT : 0;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, uploaded ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT :
+        VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+        nullptr, 1, &barrier);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {textureExtent.width, textureExtent.height, 1};
+    vkCmdCopyBufferToImage(cmd, slots[cursor].upload.buffer, image, barrier.newLayout, 1, &copy);
+    barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                         0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
 bool Renderer::createPipeline() {
@@ -206,6 +430,8 @@ bool Renderer::createPipeline() {
 
     VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, kPushBytes};
     auto lc = info<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+    lc.setLayoutCount = 1;
+    lc.pSetLayouts = &setLayout;
     lc.pushConstantRangeCount = 1;
     lc.pPushConstantRanges = &range;
     if (!ok(vkCreatePipelineLayout(device, &lc, nullptr, &layout), "pipeline layout")) return false;
@@ -350,6 +576,7 @@ bool Renderer::record(VkCommandBuffer cmd, const Target& dst, const float* push)
     auto begin = info<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     if (!ok(vkBeginCommandBuffer(cmd, &begin), "begin commands")) return false;
+    if (pendingUpload) copyTexture(cmd);
     auto start = info<VkRenderPassBeginInfo>(VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO);
     const VkClearValue clear{};
     start.renderPass = pass;
@@ -362,6 +589,8 @@ bool Renderer::record(VkCommandBuffer cmd, const Target& dst, const float* push)
     vkCmdSetViewport(cmd, 0, 1, &viewport);
     vkCmdSetScissor(cmd, 0, 1, &start.renderArea);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1,
+                            &backdrop, 0, nullptr);
     float data[kPushBytes / sizeof(float)];
     std::memcpy(data, push, kPushBytes);
     data[0] = viewport.width;
@@ -376,6 +605,9 @@ bool Renderer::draw(const float* push) {
     if (!push || !(push[0] >= 1 && push[0] <= 65536 && push[1] >= 1 && push[1] <= 65536))
         return false;
     const uint32_t width = uint32_t(push[0]), height = uint32_t(push[1]);
+    // Bind a valid transparent texture even before the first Android bitmap.
+    constexpr uint32_t clearPixel = 0;
+    if (!texture && !stage(&clearPixel, 1, 1, 4)) return false;
     // Retry one OUT_OF_DATE even for a static final frame. Other failures are
     // terminal for this surface. Kotlin then disposes us and shows Canvas.
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -405,6 +637,10 @@ bool Renderer::draw(const float* push) {
         // leave an unsignaled fence behind when the loop retries.
         if (!ok(vkResetFences(device, 1, &slot.submitted), "reset fence") ||
             !ok(vkQueueSubmit(queue, 1, &submit, slot.submitted), "queue submit")) return false;
+        // A presentation retry after this point uses the texture already
+        // submitted on this queue. A retry before submission keeps the upload.
+        uploaded = true;
+        pendingUpload = false;
         cursor = (cursor + 1) % kSlots;
         auto present = info<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
         present.waitSemaphoreCount = 1;
@@ -436,11 +672,16 @@ Renderer::~Renderer() {
         if (pool) vkDestroyCommandPool(device, pool, nullptr);
         clearChain();
         for (auto& slot : slots) {
+            slot.upload.clear(device);
             if (slot.submitted) vkDestroyFence(device, slot.submitted, nullptr);
             if (slot.acquired) vkDestroySemaphore(device, slot.acquired, nullptr);
         }
         if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
         if (layout) vkDestroyPipelineLayout(device, layout, nullptr);
+        if (descriptors) vkDestroyDescriptorPool(device, descriptors, nullptr);
+        clearTexture();
+        if (sampler) vkDestroySampler(device, sampler, nullptr);
+        if (setLayout) vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
         if (pass) vkDestroyRenderPass(device, pass, nullptr);
         vkDestroyDevice(device, nullptr);
     }
@@ -458,8 +699,19 @@ void* createVulkan(ANativeWindow* window) {
     return nullptr;
 }
 
+bool stageVulkan(void* handle, const void* data, uint32_t width, uint32_t height,
+                 uint32_t stride) {
+    auto* renderer = static_cast<Renderer*>(handle);
+    if (!renderer || renderer->failed) return false;
+    renderer->failed = !renderer->stage(data, width, height, stride);
+    return !renderer->failed;
+}
+
 bool drawVulkan(void* handle, const float* push) {
-    return handle && static_cast<Renderer*>(handle)->draw(push);
+    auto* renderer = static_cast<Renderer*>(handle);
+    if (!renderer || renderer->failed) return false;
+    renderer->failed = !renderer->draw(push);
+    return !renderer->failed;
 }
 
 void destroyVulkan(void* handle) {

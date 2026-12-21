@@ -141,6 +141,56 @@ void timing() {
     for (int i = 0; i < 32; ++i) assert(a.f[i] == b.f[i]);
 }
 
+void liquidReversal(int kind) {
+    Driver d(kind);
+    const bool nav = kind == E::Navigation;
+    const float center = nav ? 1.f : .5f;
+    const float end = nav ? 2.f : 1.f;
+    d.settle(center, E::Drag);
+    const float heldW = d.f[4], heldH = d.f[5], heldBend = d.f[7];
+    assert(d.step(.018f, end, E::Drag));
+    assert(d.f[3] > .99f && d.f[31] > 0.f && d.f[31] < d.f[3]);
+    assert(d.f[4] > heldW && d.f[5] < heldH);
+    assert(d.f[7] > .94f && d.f[8] > .90f);
+    const float width = d.f[4], shear = d.f[31];
+    assert(d.step(0.f, 0.f, E::Drag) && d.f[4] == width && d.f[31] == shear);
+    // The finger reverses. Directional light trails it very briefly but the
+    // width must not collapse as the heading crosses zero.
+    assert(d.step(.004f, 0.f, E::Drag));
+    assert(d.f[3] < 0.f && d.f[31] > 0.f && d.f[31] < shear);
+    assert(d.f[4] > heldW + .022f && d.f[7] > heldBend);
+    assert(d.step(.012f, 0.f, E::Drag));
+    assert(d.f[31] < 0.f && d.f[8] > .9f);
+    int frames = 0;
+    while (d.step(1.f / 120.f, 0.f, E::Drag)) {
+        assert(++frames < 30);
+        if (d.f[3] == 0.f) assert(d.f[8] == 0.f);
+    }
+    assert(d.f[31] == 0.f && d.f[8] == 0.f && d.f[7] == heldBend);
+    assert(d.f[4] == heldW && d.f[5] == heldH);
+    assert(!d.step(.016f, 0.f, E::Drag) && d.f[10] == 0.f);
+    d.step(.016f, end, E::Drag);
+    assert(!d.step(0.f, center, E::Cancel, true));
+    assert(d.f[31] == 0.f && d.f[8] == 0.f && d.f[7] == .54f);
+}
+
+void directionalSymmetry() {
+    Driver a(E::Navigation), b(E::Navigation);
+    for (int i = 0; i < 160; ++i) {
+        const float x = i % 9 < 4 ? 1.83f : .17f;
+        const float dt = i % 7 == 0 ? .037f : 1.f / 120.f;
+        assert(a.step(dt, x, E::Drag));
+        assert(b.step(dt, 2.f - x, E::Drag));
+        assert(near(a.f[0], 2.f - b.f[0]));
+        assert(near(a.f[3], -b.f[3]));
+        assert(near(a.f[31], -b.f[31]));
+        for (int k = 4; k <= 8; ++k) assert(near(a.f[k], b.f[k]));
+    }
+    a.settle(1, E::Cancel);
+    b.settle(1, E::Cancel);
+    for (int i = 0; i < E::kFrameSize; ++i) assert(a.f[i] == b.f[i]);
+}
+
 void robustInputs() {
     Driver d(E::Slider);
     assert(!d.core.step(.01f, E::Slider, 1, E::Tap, false, nullptr));
@@ -167,7 +217,10 @@ int main() {
     sliderMotion();
     reducedMotionAndReset();
     timing();
+    liquidReversal(E::Navigation);
+    liquidReversal(E::Slider);
+    directionalSymmetry();
     robustInputs();
-    puts("MRE host tests passed (6 groups including 16,000 mixed input frames)");
+    puts("MRE host tests passed (9 groups including 16,000 mixed input frames)");
     return 0;
 }

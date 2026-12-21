@@ -1,6 +1,8 @@
-# Mubify Render Engine · Phase 02
+# Mubify Render Engine · Phase 03
 
-This branch adds an independent [Vulkan engine and demo](engine/) for the navigation bar and slider. [Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-02/engine/downloads/MRE-Phase02-APK.zip) · [Download MRE Lab](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-02/engine/downloads/MRE-Lab-Phase02.apk) · [Stable v0.24 library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-03/engine/downloads/MRE-Phase03-APK.zip) · [Source, preview and device test guide](engine/) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+
+By MubiLabs. The experimental Vulkan and Canvas controls share real background pixels for lens refraction. Use **Show grid** to see the bending. Use **Compare Vulkan and Canvas** for matched five-second runs with live window FPS, P95 and individual control update rates.
 
 ---
 

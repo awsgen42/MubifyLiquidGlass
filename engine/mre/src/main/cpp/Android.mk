@@ -13,5 +13,5 @@ LOCAL_SRC_FILES := vulkan.cpp vk_bridge.cpp
 LOCAL_C_INCLUDES := $(LOCAL_PATH)/../../../build/generated/mre
 LOCAL_CPPFLAGS := -std=c++20 -fno-exceptions -fno-rtti -fvisibility=hidden -Wall -Wextra
 LOCAL_LDFLAGS := -Wl,-z,max-page-size=16384
-LOCAL_LDLIBS := -lvulkan -landroid -llog
+LOCAL_LDLIBS := -lvulkan -landroid -llog -ljnigraphics
 include $(BUILD_SHARED_LIBRARY)

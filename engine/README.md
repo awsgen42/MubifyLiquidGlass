@@ -1,37 +1,65 @@
-# Mubify Render Engine · Phase 02
+# Mubify Render Engine · Phase 03
 
-**[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-02/engine/downloads/MRE-Phase02-APK.zip) · [Download MRE Lab 0.2.0](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-02/engine/downloads/MRE-Lab-Phase02.apk)** · [SHA-256](downloads/SHA256SUMS) · [Phase 01](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-01/engine) · [Stable Liquid Glass](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+**[Download MRE Lab 0.3.0 ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-03/engine/downloads/MRE-Phase03-APK.zip)** · [Checksums](downloads/SHA256SUMS) · [Phase 02](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-02/engine) · [Stable library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-By MubiLabs. A native C++20 motion core, two Vulkan controls and a Compose host for Android 8+. The experimental build lives entirely inside `engine/` and is separate from the stable library and its Maven publication.
+By MubiLabs. This experimental Android 8+ demo runs independently of the stable v0.24 library and its Maven artifacts. Extract the ZIP and install the development-signed APK. It uses the Phase 02 app ID, `studio.mubilabs.mre.demo`.
 
-## Demo
+## Try the optics
 
-The development-signed universal APK updates the Phase 01 MRE Lab package (`studio.mubilabs.mre.demo`). Your stable Glass Lab app stays installed. Vulkan rendering starts enabled. The two indicators report the active backend for **Navbar** and **Slider** separately.
+Choose **Show grid**. Hold Search, drag toward Home and then reverse direction. Watch the grid at each end of the lens and the inward bend of the rail. Move the slider across the vertical lines. **Show waves** restores the artwork and ruler. Each tab selects a different palette.
 
-- Hold Search and drag left or right. The lens expands outside the rail as the adjacent edges pull inward. The three tab targets stay fixed. Tap Home, Search or Profile to change the palette.
-- Drag Wave intensity to see the slider refract the track. Reducing motion snaps the selection and disables the animated distortion.
-- Turn Vulkan rendering off for a Canvas comparison and on to retry Vulkan. The app keeps the selected tab and intensity. The switch expresses a preference. Each Vulkan label requires a successful native present and a texture update. A failed surface or an unavailable driver falls back to Canvas independently.
+<img src="previews/phase03-grid.png" width="440" alt="Two navigation and two slider captures. Straight lines magnify through each lens and curve toward its edges when background sampling is enabled.">
 
-## Render pipeline
+Offscreen Vulkan captures on Mesa lavapipe. Each pair shows the same grid with background sampling disabled and enabled. Both frames in each pair use Vulkan. The Compose text and icons are separate.
 
-1. The Compose host owns input, text, icons, accessibility, application state and background art. A C++ engine per control computes position, expansion, optical lift and four ordered layer records. When the springs settle, it stops requesting frames.
-2. Each control sends an 80-byte block of constants to a separate render worker. New input replaces stale pending frames. Native calls run outside the UI thread.
-3. The Vulkan 1.0 backend creates an Android surface, translucent swapchain, render pass and graphics pipeline. A procedural triangle shades only the control's bounds. Two submission slots use fences. Presentation semaphores belong to swapchain images. Resize and surface loss have dedicated recovery paths.
-4. The fragment shader draws the rail, moving lens, slider fill and thumb. It projects their known geometry through a curved bevel and uses Fresnel reflection and motion-sensitive color separation. Android composites each premultiplied texture into the UI. General refraction of arbitrary app content is outside this milestone.
+## Measure your phone
 
-[Renderer](mre/src/main/cpp/vulkan.cpp) · [Shader](mre/src/main/shaders/mre.frag) · [Surface lifecycle](mre/src/main/kotlin/studio/mubilabs/mre/VulkanSurface.kt) · [Compose API](mre/src/main/kotlin/studio/mubilabs/mre/Controls.kt)
+1. Turn off **Reduce motion** and tap **Compare Vulkan and Canvas**. Keep the app in the foreground. The demo waits for both controls to confirm their backend. An unavailable Vulkan surface interrupts the comparison.
+2. Each pass has a one-second warmup and five seconds of the same timed gestures. The sequence runs Vulkan first, then Canvas. The app restores the original controls after the run or cancellation.
+3. **Window FPS** counts Android window frame reports within the measured interval. **P95** is the 95th percentile of the time between those frame timestamps. A tilde flags missed reports. Repeat the test if reports are missing.
+4. The separate control rates count TextureView updates for Vulkan and draw callbacks for Canvas. These are update rates. They cannot measure display scanout or GPU execution time. A stationary control can update less often than its window. Idle values clear automatically. On a software-only host the comparison is disabled.
 
-## Build and test
+Compare builds on the same screen, refresh setting and power mode. A debug build carries overhead and one pair of runs cannot establish a general performance ranking.
 
-Open `engine` as an independent Android project. Use JDK 17, Android SDK 35 and NDK 27.3.13750724. The Gradle task compiles the GLSL with the NDK shader tools and embeds the resulting SPIR-V in the Vulkan library. The APK supports arm64-v8a, armeabi-v7a, x86_64 and x86.
+## Reuse a backdrop
 
-From the branch root, run
+Pass an opaque software ARGB_8888 bitmap to [MreBackdrop](mre/src/main/kotlin/studio/mubilabs/mre/Backdrop.kt). It draws the background and shares that same image with its descendant glass controls. Keep the bitmap immutable during use and supply a new instance when the image changes. A normalized viewport can move or zoom the image without uploading it again.
+
+```kotlin
+MreBackdrop(bitmap = artwork, modifier = Modifier.fillMaxWidth()) {
+    Column {
+        MreNavigation(
+            labels = listOf("Home", "Search", "Profile"),
+            selectedIndex = tab, onSelect = { tab = it },
+            preferVulkan = useVulkan
+        ) { index, color -> TabIcon(index, color) }
+        MreSlider(
+            value = level, onValueChange = { level = it },
+            label = "Intensity", preferVulkan = useVulkan
+        )
+    }
+}
+```
+
+The host supplies the artwork, state and TabIcon composable. The renderer samples the backdrop layer, excluding labels, icons, arbitrary sibling views and other windows. Without a backdrop the controls still render their rail, thumb, highlights and shadows.
+
+## Implementation
+
+- [Motion](mre/src/main/cpp/mre.cpp) integrates the springs and a short-lived directional response. Reversals preserve the stretch while highlights change direction. Motion dispersion reaches zero at rest.
+- [Surface](mre/src/main/kotlin/studio/mubilabs/mre/VulkanSurface.kt) coalesces the latest bitmap reference and 96 bytes of frame parameters together. Each control owns a worker. Its Vulkan label requires a successful present and a texture update.
+- [Vulkan](mre/src/main/cpp/vulkan.cpp) reuses the sampled image and stages changed pixels into a fenced upload buffer. The [fragment shader](mre/src/main/shaders/mre.frag) samples the actual art through a curved bevel, magnifies the center and separates red and blue samples during motion. Specular highlights follow the deformed normal.
+- [Canvas](mre/src/main/kotlin/studio/mubilabs/mre/Render.kt) approximates the optical projection with a clipped bitmap mesh. A failed Vulkan surface falls back independently. Android may accelerate Canvas on the GPU.
+- [Frame meter](mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/FpsPanel.kt) reads Android FrameMetrics on a worker, rejects stale reports and keeps separate per-control counters.
+
+## Build and verify
+
+From the repository root use JDK 17, SDK 35 and NDK 27.3.13750724. Gradle compiles the shaders with the NDK tools and embeds them for arm64-v8a, armeabi-v7a, x86 and x86_64.
 
 ```sh
 ./gradlew -p engine :mre-demo:assembleDebug
 ```
 
-Find the demo in `engine/mre-demo/build/outputs/apk/debug/mre-demo-debug.apk`. On Linux with JAVA_HOME set, a C++20 compiler, a Vulkan loader and a Vulkan ICD, use
+On Linux with a C++20 compiler, a Vulkan loader and an ICD, run
 
 ```sh
 cd engine
@@ -41,18 +69,6 @@ bash scripts/test-vulkan.sh
 ../gradlew :mre-demo:testDebugUnitTest -PmreTestLib="$PWD/build/host/libmre_phase02.so"
 ```
 
-The host tests cover the C++ core and JNI. The offscreen test uses the real shaders and reads back six scenes for pixel checks. The Robolectric suite exercises controls, gestures, reduced motion, dark mode and fallback. The offscreen test can run on software Vulkan. It does not test Android window presentation, driver-specific behavior or device frame times.
-
-## On-device checks
-
-On a Vulkan-capable phone confirm that **both** indicators report Vulkan. Slide the thumb from end to end. Hold and reverse the center tab. Rotate the device and leave and re-enter the app. Compare both backends with the same motion settings. Record the device, GPU, OS, refresh rate and the two backend indicators when reporting problems.
-
-## License
+The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders ten images and checks for nonlocal texture samples inside each lens. Android swapchain behavior, driver performance and actual refresh rates require device testing.
 
 [MIT](../LICENSE) · MubiLabs
-
-## Offscreen material captures
-
-<img src="previews/phase02-vulkan.png" width="460" alt="Six Vulkan material renders show the navigation lens at rest, lifted, moving and on a dark rail, and the slider at rest and held">
-
-These are offscreen Vulkan renders on Mesa lavapipe. The Compose icons and text are drawn separately in the app.

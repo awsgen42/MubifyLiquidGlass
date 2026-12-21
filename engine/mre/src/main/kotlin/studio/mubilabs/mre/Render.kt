@@ -1,16 +1,23 @@
 package studio.mubilabs.mre
 
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.nativeCanvas
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -30,6 +37,8 @@ private val clear = Color.White.copy(alpha = 0f)
 // Per-render-thread scratch. Keep no view, context or frame references.
 private class GlassInk {
     val rail = Path()
+    val silhouette = Path()
+    val mesh by lazy(LazyThreadSafetyMode.NONE) { Transmission() }
     val strip = Path()
     val bottom = FloatArray(25)
     val edge = Stroke(.84f)
@@ -56,6 +65,169 @@ private val inkCache = object : ThreadLocal<GlassInk>() {
     override fun initialValue() = GlassInk()
 }
 
+// drawBitmapMesh has a regular *source* grid. Invert the fragment shader's
+// sample transform at the bevel, where a naive forward offset folds the mesh.
+// Reuse three bounded coordinate buffers. No bitmap copies or readbacks.
+private class Transmission {
+    private val cols = 100
+    private val rows = 60
+    private val green = FloatArray((cols + 1)*(rows + 1)*2)
+    private val red = FloatArray(green.size)
+    private val blue = FloatArray(green.size)
+    private val clearPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private fun channel(index: Int) = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        val matrix = FloatArray(20)
+        matrix[6*index] = 1f
+        matrix[18] = 1f
+        colorFilter = ColorMatrixColorFilter(matrix)
+        if (index != 1) xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+    }
+    private val redPaint = channel(0)
+    private val greenPaint = channel(1)
+    private val bluePaint = channel(2)
+    private val lightBacking = backing(white)
+    private val darkBacking = backing(shadow)
+
+    private fun backing(color: Color) = Brush.horizontalGradient(
+        0f to color.copy(.13f), .36f to color.copy(.50f),
+        .64f to color.copy(.50f), 1f to color.copy(.13f), startX = -1f, endX = 1f
+    )
+
+    fun draw(
+        scope: DrawScope, art: BackdropFrame, cx: Float, cy: Float,
+        half: Float, h: Float, frame: FloatArray, dark: Boolean, nav: Boolean,
+        path: Path, slope: Float
+    ): Unit = with(scope) {
+        if (art.width == 0f || art.height <= 0f || art.bitmap.isRecycled) return@with
+        val radius = minOf(half,h)
+        val axisX = half-radius
+        val axisY = h-radius
+        val band = minOf(if (nav) 12.5f else 8.5f, radius*.60f)
+        val power = frame[7]
+        val flex = frame[31]
+        val zoom = 1f - power*.26f
+        val shift = flex*power
+        val depth = power*(if (nav) 19f else 12.5f)
+        val prism = frame[8] * (if (frame[3] < 0f) -1f else 1f)
+        val rgb = abs(prism) > .045f
+        val lines = if (nav) rows else 26
+        val px = size.width / density / art.width
+        val py = size.height / density / art.height
+        val x0 = -art.left*px - cx
+        val y0 = -art.top*py - size.height/(2f*density) - cy
+        val dx = art.bitmap.width*px/cols
+        val dy = art.bitmap.height*py/lines
+        var vertex = 0
+        for (j in 0..lines) {
+            val sy = y0 + dy*j
+            for (i in 0..cols) {
+                val sx = x0 + dx*i
+                var x = sx
+                var y = sy
+                var splitX = 0f
+                var splitY = 0f
+                if (abs(sx) < half + 2f*depth + 8f && abs(sy) < h*1.16f + 2f*depth + 8f) {
+                    x = (sx + 1.4f*shift)/zoom
+                    y = sy/zoom
+                    val aspect = 1f + slope*x.coerceIn(-half,half)
+                    val qy = y/aspect
+                    val nx = x - x.coerceIn(-axisX,axisX)
+                    val ny = qy - qy.coerceIn(-axisY,axisY)
+                    val rr = nx*nx + ny*ny
+                    if (rr > (radius-band)*(radius-band)) {
+                        val gx = nx - slope*qy*ny/aspect
+                        val gy = ny/aspect
+                        val inv = 1f/sqrt(gx*gx + gy*gy)
+                        val ux = gx*inv
+                        val uy = gy*inv
+                        val flow = depth*(.93f + .14f*frame[2] + .12f*ux*flex)
+                        var lo = 0f
+                        var hi = 1f
+                        var edge = 0f
+                        // Monotone solve along the local normal. Only the
+                        // rim needs iteration, the center is a single zoom.
+                        repeat(7) {
+                            val t = (lo+hi)*.5f
+                            edge = t*t*(3f-2f*t)
+                            val a = 3.8f*edge
+                            val k = sqrt(2.25f+1.25f*a*a)
+                            val ray = flow*a*(k-1f)/(k+a*a)
+                            val stretch = 1f/(zoom+.13f*power*edge)
+                            x = (sx + shift*(1.4f+1.8f*edge) - ux*ray)*stretch
+                            y = (sy - uy*ray)*stretch
+                            val rx = x - x.coerceIn(-axisX,axisX)
+                            val v = y/(1f+slope*x.coerceIn(-half,half))
+                            val ry = v - v.coerceIn(-axisY,axisY)
+                            val limit = radius - (1f-t)*band
+                            if (rx*rx + ry*ry > limit*limit) lo = t else hi = t
+                        }
+                        if (rgb) {
+                            val split = prism*edge*(.18f + .82f*abs(ux))*.82f
+                            splitX = ux*split
+                            splitY = uy*split
+                        }
+                    }
+                }
+                green[vertex] = x
+                green[vertex+1] = y
+                if (rgb) {
+                    red[vertex] = x-splitX
+                    red[vertex+1] = y-splitY
+                    blue[vertex] = x+splitX
+                    blue[vertex+1] = y+splitY
+                }
+                vertex += 2
+            }
+        }
+        val canvas = drawContext.canvas.nativeCanvas
+        val save = canvas.save()
+        try {
+            canvas.clipPath(path.asAndroidPath())
+            if (rgb) {
+                // Isolate additive recombination to the lens area while in
+                // motion. Channel separation never adds tint to solid input.
+                val layer = canvas.saveLayer(-half, -1.16f*h, half, 1.16f*h, null)
+                canvas.drawBitmapMesh(art.bitmap, cols, lines, green, 0, null, 0, greenPaint)
+                canvas.drawBitmapMesh(art.bitmap, cols, lines, red, 0, null, 0, redPaint)
+                canvas.drawBitmapMesh(art.bitmap, cols, lines, blue, 0, null, 0, bluePaint)
+                canvas.restoreToCount(layer)
+            } else {
+                canvas.drawBitmapMesh(art.bitmap, cols, lines, green, 0, null, 0, clearPaint)
+            }
+            if (nav) scale(half, h*1.16f, pivot = Offset.Zero) {
+                drawRect(if (dark) darkBacking else lightBacking,
+                    topLeft = Offset(-1f,-1f), size = Size(2f,2f))
+            }
+        } finally {
+            canvas.restoreToCount(save)
+        }
+    }
+}
+
+// Match the shader's y / (1 + slope * x) capsule. Both the clipping
+// boundary and the visible edge use this exact contour.
+private fun GlassInk.shape(half: Float, h: Float, slope: Float): Path {
+    val path = silhouette
+    path.reset()
+    val radius = minOf(half,h)
+    if (abs(slope*half) < .0005f || half < h) {
+        path.addRoundRect(RoundRect(-half,-h,half,h,CornerRadius(radius)))
+        return path
+    }
+    for (side in 0..1) {
+        for (j in 0..33) {
+            val i = if (side == 0) j else 33-j
+            val x = if (i < 17) -half + radius*(1f-capX[i])
+                else half - radius*(1f-capX[33-i])
+            val y = capY[if (i < 17) i else 33-i]*h*(1f+slope*x)
+            if (side == 0 && j == 0) path.moveTo(x,0f)
+            else path.lineTo(x, if (side == 0) -y else y)
+        }
+    }
+    path.close()
+    return path
+}
+
 // A local contraction, smooth through the two shoulders and the end stops.
 // The second term models the rail edge seen through the raised lens.
 private fun shoulder(x: Float, lensX: Float, half: Float, waist: Float, bend: Float): Float {
@@ -66,7 +238,7 @@ private fun shoulder(x: Float, lensX: Float, half: Float, waist: Float, bend: Fl
     return waist*q*q*q + bend*(1f - bevel*bevel*(3f - 2f*bevel))
 }
 
-internal fun DrawScope.drawMreNav(frame: FloatArray, dark: Boolean) {
+internal fun DrawScope.drawMreNav(frame: FloatArray, dark: Boolean, backdrop: BackdropFrame? = null) {
     val d = density
     val width = size.width / d
     if (width < 30f || frame[LENS + 3] <= 0f) return
@@ -113,8 +285,13 @@ internal fun DrawScope.drawMreNav(frame: FloatArray, dark: Boolean) {
             translate(top = -.55f) {
                 drawPath(rail, white, alpha = if (dark) .23f else .68f, style = ink.hairline)
             }
-            translate(lensX, (frame[LENS + 2] - .5f) * 68f) {
-                lens(ink, half, height * .5f, frame, dark, nav = true)
+            val y = (frame[LENS + 2] - .5f) * 68f
+            val slope = .115f * frame[31] / half
+            val path = ink.shape(half, height*.5f, slope)
+            translate(lensX, y) {
+                if (backdrop != null) ink.mesh.draw(this, backdrop, lensX, y, half,
+                    height*.5f, frame, dark, true, path, slope)
+                lens(ink, half, height * .5f, frame, dark, true, slope)
             }
         }
     }
@@ -172,7 +349,7 @@ private fun DrawScope.strip(
     drawPath(path, color)
 }
 
-internal fun DrawScope.drawMreSlider(frame: FloatArray, dark: Boolean) {
+internal fun DrawScope.drawMreSlider(frame: FloatArray, dark: Boolean, backdrop: BackdropFrame? = null) {
     val d = density
     val travel = size.width/d - 72f
     if (travel <= 0f || frame[LENS + 3] <= 0f) return
@@ -182,13 +359,20 @@ internal fun DrawScope.drawMreSlider(frame: FloatArray, dark: Boolean) {
     val power = frame[7]
     translate(left = d * 36f, top = center.y) {
         scale(d, d, pivot = Offset.Zero) {
+            val y = (frame[LENS + 2] - .5f)*36f - frame[2]*1.65f
+            val h = 18f * frame[LENS + 4]
+            val slope = .145f * frame[31] / half
+            val path = ink.shape(half, h, slope)
+            if (backdrop != null) translate(x, y) {
+                ink.mesh.draw(this, backdrop, 36f + x, y, half, h, frame, dark, false, path, slope)
+            }
             strip(ink, 0f, travel, x, half, power, frame[3],
                 if (dark) Color.White.copy(.25f) else shadow.copy(.16f))
             if (frame[FILL + 3] > 0f) {
                 strip(ink, 0f, travel * frame[FILL + 3], x, half, power, frame[3], blue)
             }
-            translate(x, (frame[LENS + 2] - .5f)*36f - frame[2]*1.65f) {
-                lens(ink, half, 18f * frame[LENS + 4], frame, dark, nav = false)
+            translate(x, y) {
+                lens(ink, half, h, frame, dark, false, slope)
             }
         }
     }
@@ -197,55 +381,52 @@ internal fun DrawScope.drawMreSlider(frame: FloatArray, dark: Boolean) {
 // The transparent center is never painted. The lips, reflected arcs and
 // contact shadow are independent of the transmitted content underneath.
 private fun DrawScope.lens(
-    ink: GlassInk, half: Float, h: Float, frame: FloatArray, dark: Boolean, nav: Boolean
+    ink: GlassInk, half: Float, h: Float, frame: FloatArray, dark: Boolean, nav: Boolean,
+    slope: Float
 ) {
     val r = minOf(half, h)
-    val top = Offset(-half, -h)
-    val dimensions = Size(2f*half, 2f*h)
-    val curve = CornerRadius(r)
+    val path = ink.silhouette
     val lift = frame[2].coerceIn(0f, 1f)
     val gleam = frame[31].coerceIn(-1f, 1f)
     val reflection = if (dark) .64f else .93f
     val shade = if (dark) Color.Black else shadow
     translate(top = (if (nav) 1.1f else 2f) + lift*1.4f) {
-        drawRoundRect(shade, top, dimensions, curve, alpha = .032f, style = ink.penumbra)
-        drawRoundRect(shade, top, dimensions, curve, alpha = .049f, style = ink.contact)
+        drawPath(path, shade, alpha = .032f, style = ink.penumbra)
+        drawPath(path, shade, alpha = .049f, style = ink.contact)
     }
-    drawRoundRect(shade, top, dimensions, curve, alpha = if (dark) .54f else .31f, style = ink.bevel)
-    drawRoundRect(white, top, dimensions, curve, alpha = reflection, style = ink.edge)
+    drawPath(path, shade, alpha = if (dark) .54f else .31f, style = ink.bevel)
+    drawPath(path, white, alpha = reflection, style = ink.edge)
 
     val inset = 1.25f
-    val inner = Offset(-half + inset, -h + inset)
-    val innerSize = Size(dimensions.width - inset*2f, dimensions.height - inset*2f)
+    val innerX = -half + inset
+    val innerSize = Size((half-inset)*2f, (h-inset)*2f)
     val innerR = CornerRadius(r - inset)
     for (side in 0..1) {
         val direction = if (side == 0) 1f else -1f
         scale(1f, direction, pivot = Offset.Zero) {
+            val canvas = drawContext.canvas.nativeCanvas
+            val saved = canvas.save()
+            canvas.clipPath(path.asAndroidPath())
+            canvas.skew(0f, -h*slope)
             translate(top = -h + inset) {
-                drawRoundRect(ink.lip, Offset(inner.x, 0f), innerSize, innerR,
-                    alpha = reflection * (if (side == 0) .80f else .37f))
+                drawRoundRect(ink.lip, Offset(innerX, 0f), innerSize, innerR,
+                    alpha = reflection * (if (side == 0) .64f else .31f))
             }
-            val span = (half - r*.64f).coerceAtLeast(3f)
-            val offset = gleam*direction*3f
+            val span = (half - r*.71f).coerceAtLeast(3f)
+            val offset = gleam*direction*2.5f
             val y = -h + 2.5f
             drawLine(shade, Offset(offset - span, y), Offset(offset + span, y),
                 2.5f, cap = StrokeCap.Round, alpha = .042f + .048f*lift)
             drawLine(white, Offset(offset - span, y+1.1f), Offset(offset + span, y+1.1f),
                 .92f, cap = StrokeCap.Round, alpha = reflection*(.54f+.28f*lift))
+            canvas.restoreToCount(saved)
         }
         val diameter = 2f*(r - inset)
-        val arc = Offset(if (side == 0) inner.x else half - inset - diameter, -diameter*.5f)
-        val arcSize = Size(diameter, diameter)
+        val arcHeight = diameter*(1f - direction*slope*(half-r*.36f))
+        val arc = Offset(if (side == 0) innerX else half - inset - diameter, -arcHeight*.5f)
+        val arcSize = Size(diameter, arcHeight)
         val angle = (if (side == 0) 197f else 12f) + 9f * gleam
         drawArc(white, angle, 42f + 14f*lift, false, arc, arcSize,
             alpha = .74f + .24f*lift, style = ink.glint)
-        val prism = (frame[8] * (abs(frame[3])*4f).coerceAtMost(1f)).coerceIn(0f, 1f)
-        if (prism > .002f) {
-            val start = if (side == 0) 150f else -30f
-            val first = if (direction * frame[3] > 0f) Color(0xFFF68CAC) else Color(0xFF77DFFF)
-            val last = if (direction * frame[3] > 0f) Color(0xFF77DFFF) else Color(0xFFF68CAC)
-            drawArc(first, start, 28f, false, arc, arcSize, alpha = .77f*prism, style = ink.glint)
-            drawArc(last, start + 28f, 30f, false, arc, arcSize, alpha = .77f*prism, style = ink.glint)
-        }
     }
 }

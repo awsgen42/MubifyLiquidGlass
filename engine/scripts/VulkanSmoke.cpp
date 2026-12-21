@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -21,7 +22,8 @@ void check(bool ok, const char* why) {
 #define VK_OK(expr) do { VkResult result = (expr); if (result != VK_SUCCESS) { \
     std::cerr << "VkResult " << result << ' '; check(false, #expr); }} while (false)
 
-using Push = std::array<float, 20>;
+using Push = std::array<float, 24>;
+static_assert(sizeof(Push) == 96);
 struct Pixel { uint8_t r, g, b, a; };
 static_assert(sizeof(Pixel) == 4);
 using Image = std::vector<Pixel>;
@@ -45,6 +47,13 @@ struct Offscreen {
     VkFramebuffer framebuffer{};
     VkPipelineLayout layout{};
     VkPipeline pipeline{};
+    VkImage artwork{};
+    VkDeviceMemory artworkMemory{};
+    VkImageView artworkView{};
+    VkSampler sampler{};
+    VkDescriptorSetLayout bindings{};
+    VkDescriptorPool descriptors{};
+    VkDescriptorSet material{};
 
     Offscreen() {
         VkInstanceCreateInfo ic{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -77,6 +86,7 @@ struct Offscreen {
         cp.queueFamilyIndex = family;
         VK_OK(vkCreateCommandPool(device, &cp, nullptr, &pool));
         createTarget();
+        createArtwork();
         createPipeline();
     }
 
@@ -119,7 +129,7 @@ struct Offscreen {
         VK_OK(vkCreateImageView(device, &iv, nullptr, &view));
         VkBufferCreateInfo buf{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         buf.size = bytes;
-        buf.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        buf.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         VK_OK(vkCreateBuffer(device, &buf, nullptr, &readback));
         vkGetBufferMemoryRequirements(device, readback, &req);
         staging = allocate(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
@@ -154,6 +164,55 @@ struct Offscreen {
         VK_OK(vkCreateFramebuffer(device, &fb, nullptr, &framebuffer));
     }
 
+    void createArtwork() {
+        VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        image.imageType = VK_IMAGE_TYPE_2D;
+        image.format = rgba;
+        image.extent = {width, maxHeight, 1};
+        image.mipLevels = image.arrayLayers = 1;
+        image.samples = VK_SAMPLE_COUNT_1_BIT;
+        image.tiling = VK_IMAGE_TILING_OPTIMAL;
+        image.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        VK_OK(vkCreateImage(device, &image, nullptr, &artwork));
+        VkMemoryRequirements req;
+        vkGetImageMemoryRequirements(device, artwork, &req);
+        artworkMemory = allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        VK_OK(vkBindImageMemory(device, artwork, artworkMemory, 0));
+        VkImageViewCreateInfo iv{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        iv.image = artwork;
+        iv.format = rgba;
+        iv.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        iv.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VK_OK(vkCreateImageView(device, &iv, nullptr, &artworkView));
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+        si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        VK_OK(vkCreateSampler(device, &si, nullptr, &sampler));
+        constexpr auto type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        VkDescriptorSetLayoutBinding binding{0, type, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        layoutInfo.bindingCount = 1;
+        layoutInfo.pBindings = &binding;
+        VK_OK(vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &bindings));
+        VkDescriptorPoolSize size{type, 1};
+        VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        poolInfo.maxSets = poolInfo.poolSizeCount = 1;
+        poolInfo.pPoolSizes = &size;
+        VK_OK(vkCreateDescriptorPool(device, &poolInfo, nullptr, &descriptors));
+        VkDescriptorSetAllocateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        setInfo.descriptorPool = descriptors;
+        setInfo.descriptorSetCount = 1;
+        setInfo.pSetLayouts = &bindings;
+        VK_OK(vkAllocateDescriptorSets(device, &setInfo, &material));
+        VkDescriptorImageInfo tex{sampler, artworkView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = material;
+        write.descriptorCount = 1;
+        write.descriptorType = type;
+        write.pImageInfo = &tex;
+        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+    }
+
     VkShaderModule shader(const char* path) {
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         const auto size = file.tellg();
@@ -172,6 +231,8 @@ struct Offscreen {
     void createPipeline() {
         VkPushConstantRange range{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(Push)};
         VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        li.setLayoutCount = 1;
+        li.pSetLayouts = &bindings;
         li.pushConstantRangeCount = 1;
         li.pPushConstantRanges = &range;
         VK_OK(vkCreatePipelineLayout(device, &li, nullptr, &layout));
@@ -214,9 +275,7 @@ struct Offscreen {
         for (const auto& stage : stages) vkDestroyShaderModule(device, stage.module, nullptr);
     }
 
-    Image draw(const Push& constants) {
-        const auto h = static_cast<uint32_t>(constants[1]);
-        check(h <= maxHeight, "render target too small");
+    VkCommandBuffer startCommands() {
         VkCommandBufferAllocateInfo a{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         a.commandPool = pool;
         a.commandBufferCount = 1;
@@ -225,6 +284,54 @@ struct Offscreen {
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_OK(vkBeginCommandBuffer(cmd, &begin));
+        return cmd;
+    }
+
+    void finishCommands(VkCommandBuffer cmd) {
+        VK_OK(vkEndCommandBuffer(cmd));
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &cmd;
+        VK_OK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
+        VK_OK(vkQueueWaitIdle(queue));
+        vkFreeCommandBuffers(device, pool, 1, &cmd);
+    }
+
+    // All submissions here are synchronous. Reuse the readback buffer as an
+    // upload staging buffer and discard the previous texture on each upload.
+    void upload(const Image& image) {
+        check(image.size() == width * maxHeight, "wrong bitmap size");
+        void* mapped;
+        VK_OK(vkMapMemory(device, staging, 0, bytes, 0, &mapped));
+        std::memcpy(mapped, image.data(), bytes);
+        vkUnmapMemory(device, staging);
+        const auto cmd = startCommands();
+        VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = artwork;
+        barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &barrier);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {width, maxHeight, 1};
+        vkCmdCopyBufferToImage(cmd, readback, artwork, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                             0, 0, nullptr, 0, nullptr, 1, &barrier);
+        finishCommands(cmd);
+    }
+
+    Image draw(const Push& constants) {
+        const auto h = static_cast<uint32_t>(constants[1]);
+        check(h <= maxHeight, "render target too small");
+        const auto cmd = startCommands();
         VkClearValue clear{};
         VkRenderPassBeginInfo r{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         r.renderPass = pass;
@@ -234,6 +341,7 @@ struct Offscreen {
         r.pClearValues = &clear;
         vkCmdBeginRenderPass(cmd, &r, VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &material, 0, nullptr);
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(constants), constants.data());
         vkCmdDraw(cmd, 3, 1, 0, 0);
         vkCmdEndRenderPass(cmd);
@@ -246,13 +354,7 @@ struct Offscreen {
         barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                              0, 1, &barrier, 0, nullptr, 0, nullptr);
-        VK_OK(vkEndCommandBuffer(cmd));
-        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        submit.commandBufferCount = 1;
-        submit.pCommandBuffers = &cmd;
-        VK_OK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
-        VK_OK(vkQueueWaitIdle(queue));
-        vkFreeCommandBuffers(device, pool, 1, &cmd);
+        finishCommands(cmd);
         void* mapped;
         VK_OK(vkMapMemory(device, staging, 0, bytes, 0, &mapped));
         const auto* start = static_cast<Pixel*>(mapped);
@@ -268,6 +370,12 @@ struct Offscreen {
     ~Offscreen() {
         vkDestroyPipeline(device, pipeline, nullptr);
         vkDestroyPipelineLayout(device, layout, nullptr);
+        vkDestroyDescriptorPool(device, descriptors, nullptr);
+        vkDestroyDescriptorSetLayout(device, bindings, nullptr);
+        vkDestroySampler(device, sampler, nullptr);
+        vkDestroyImageView(device, artworkView, nullptr);
+        vkDestroyImage(device, artwork, nullptr);
+        vkFreeMemory(device, artworkMemory, nullptr);
         vkDestroyFramebuffer(device, framebuffer, nullptr);
         vkDestroyRenderPass(device, pass, nullptr);
         vkDestroyImageView(device, view, nullptr);
@@ -282,11 +390,14 @@ struct Offscreen {
 };
 
 // Compose the readback over a pale or charcoal test backdrop for inspection.
-void capture(const Image& image, const char* name, bool dark = false) {
+void capture(const Image& image, const char* name, bool dark = false, const Image* texture = nullptr) {
     std::ofstream out(name, std::ios::binary);
     out << "P6\n" << width << " " << image.size()/width << "\n255\n";
-    const Pixel bg = dark ? Pixel{25,34,52,255} : Pixel{219,239,248,255};
-    for (Pixel p : image) {
+    const Pixel solid = dark ? Pixel{25,34,52,255} : Pixel{219,239,248,255};
+    for (size_t i=0; i<image.size(); ++i) {
+        const auto p = image[i];
+        const auto y = ((i / width) * maxHeight + maxHeight/2) / (image.size()/width);
+        const Pixel bg = texture ? texture->at(width*y + i%width) : solid;
         auto channel = [&](int fg, int back) { out.put(char(fg + (back*(255-p.a)+127)/255)); };
         channel(p.r,bg.r);
         channel(p.g,bg.g);
@@ -314,14 +425,54 @@ int alphaPeak(const Image& image, int x, int y) {
         peak=std::max(peak,int(image.at(width*(y+i)+x).a));
     return peak;
 }
+// Both images have identical colored bands and horizontal rules. Only B has
+// vertical white bars. A nonlocal sample can move these bars into pixels whose
+// source texels, including all possible bilinear neighbors, did not change.
+constexpr uint32_t period = 23;
+Image pattern(bool verticalBars) {
+    constexpr Pixel colors[] = {{20,95,204,255}, {5,154,169,255}, {118,68,184,255}, {223,74,102,255}};
+    Image art(width*maxHeight);
+    for (uint32_t y=0;y<maxHeight;++y)
+        for (uint32_t x=0;x<width;++x) {
+            const bool rule = y%31 < 3 || (verticalBars && x%period < 3);
+            art[y*width+x] = rule ? Pixel{255,255,255,255} : colors[(x/89)%4];
+        }
+    return art;
+}
+
+void verifyDisplacement(const Image& a, const Image& b, const Push& pc) {
+    const bool nav = pc[3] == 0;
+    const float cx = nav ? 10 + pc[16]*(width-20) : 72 + pc[16]*(width-144);
+    const float cy = pc[1]/2 - (nav ? 0.f : 3.3f*pc[6]);
+    const float rx = nav ? (width-20)*pc[18]*.5f : 54.f*pc[18];
+    const float ry = (nav ? 68.f : 36.f)*pc[19];
+    unsigned displaced = 0, leaked = 0;
+    for (size_t i=0; i<a.size(); ++i) {
+        const int change = std::max({std::abs(a[i].r-b[i].r), std::abs(a[i].g-b[i].g),
+                                     std::abs(a[i].b-b[i].b), std::abs(a[i].a-b[i].a)});
+        const auto x = i%width;
+        const auto dx = std::abs(x+.5f-cx), dy = std::abs(i/width+.5f-cy);
+        if (dx > rx+2 || dy > ry+2) leaked += change > 1;
+        // Ignore the bars and a two-pixel guard on both sides. Pure alpha
+        // compositing or sampling the same UV cannot pass this assertion.
+        if (x%period >= 5 && x%period < period-2 && change >= 12) ++displaced;
+    }
+    std::cout << (nav?"Navigation":"Slider") << ": " << displaced
+              << " nonlocal samples, " << leaked << " changed outside lens bounds" << std::endl;
+    check(displaced > 30, "no measurable backdrop displacement");
+    check(leaked == 0, "backdrop leaks outside the lens");
+}
 } // namespace
 
 int main() {
     Offscreen renderer;
+    const auto bands = pattern(false), grid = pattern(true);
+    renderer.upload(bands);
     using E=mre::Engine;
     Control nav(E::Navigation), slider(E::Slider);
     const auto rest = renderer.draw(nav.sample(1, E::Release, 1));
-    const auto held = renderer.draw(nav.sample(1, E::Drag, 60));
+    auto navPush = nav.sample(1, E::Drag, 60);
+    const auto held = renderer.draw(navPush);
     capture(rest, "nav-rest.ppm");
     capture(held, "nav-held.ppm");
     check(rest[106*width+330].a > 100, "navigation rail at center");
@@ -338,7 +489,8 @@ int main() {
     capture(dark, "nav-dark.ppm", true);
     check(dark[106*width+330].r + 80 < rest[106*width+330].r, "dark rail");
     const auto idle = renderer.draw(slider.sample(.65f,E::Release,1));
-    const auto high = renderer.draw(slider.sample(.9f,E::Drag,60));
+    auto sliderPush = slider.sample(.9f,E::Drag,60);
+    const auto high = renderer.draw(sliderPush);
     capture(idle, "slider-rest.ppm");
     capture(high, "slider-held.ppm");
     const auto fill = idle[72*width+120];
@@ -348,5 +500,18 @@ int main() {
     // and an untouched clear patch of the interior above the track.
     check(alphaPeak(idle,407,36)>85 && alphaPeak(idle,407,54)<12, "clear slider lens and bright rim");
     check(alphaPeak(high,536,25)>85 && alphaPeak(high,407,36)<12, "thumb moves and expands");
-    std::cout << "PASS: six offscreen frames, alpha, nav lift, motion, dark rail, slider fill and thumb\n";
+    // Bind the same opaque artwork to both controls, identity UV transform.
+    navPush[22] = navPush[23] = sliderPush[22] = sliderPush[23] = 1;
+    const auto navBands = renderer.draw(navPush);
+    const auto sliderBands = renderer.draw(sliderPush);
+    renderer.upload(grid);
+    const auto navGrid = renderer.draw(navPush);
+    const auto sliderGrid = renderer.draw(sliderPush);
+    capture(navGrid, "nav-grid.ppm", false, &grid);
+    capture(sliderGrid, "slider-grid.ppm", false, &grid);
+    capture(held, "nav-disabled.ppm", false, &grid);
+    capture(high, "slider-disabled.ppm", false, &grid);
+    verifyDisplacement(navBands, navGrid, navPush);
+    verifyDisplacement(sliderBands, sliderGrid, sliderPush);
+    std::cout << "PASS: ten offscreen frames, premultiplied alpha, lens motion and bitmap projection\n";
 }

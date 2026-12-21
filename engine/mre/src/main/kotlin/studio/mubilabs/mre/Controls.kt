@@ -25,7 +25,8 @@ import kotlin.math.roundToInt
 
 /** A vertical scroll cancels the tentative hold before the gesture is claimed. */
 @Composable
-private fun Modifier.track(scene: Scene, kind: Int, current: Float, change: (Float) -> Unit): Modifier {
+private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boolean, change: (Float) -> Unit): Modifier {
+    if (!enabled) return this
     val value by rememberUpdatedState(current)
     val update by rememberUpdatedState(change)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -91,19 +92,21 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, change: (Flo
 fun MreNavigation(
     labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier, dark: Boolean = false, reducedMotion: Boolean = false,
-    preferVulkan: Boolean = true, onRenderer: (MreRenderer) -> Unit = {},
+    preferVulkan: Boolean = true, onRenderer: (MreRenderer) -> Unit = {}, enabled: Boolean = true,
+    onFrame: ((MreRenderer) -> Unit)? = null,
     icon: @Composable (index: Int, ink: Color) -> Unit
 ) {
     require(labels.size == 3 && selectedIndex in labels.indices)
-    val scene = rememberScene(NAV, selectedIndex.toFloat(), reducedMotion)
+    val scene = rememberScene(NAV, selectedIndex.toFloat(), reducedMotion, onFrame)
     fun select(index: Int) {
+        if (!enabled) return
         scene.input(index.toFloat(), TAP)
         onSelect(index)
     }
     Box(modifier.fillMaxWidth().height(106.dp), contentAlignment = Alignment.Center) {
         GlassSurface(scene,NAV,dark,preferVulkan,onRenderer,Modifier.matchParentSize())
         Row(Modifier.fillMaxWidth().height(68.dp).selectableGroup()
-            .track(scene, NAV, selectedIndex.toFloat()) { onSelect(it.roundToInt()) }
+            .track(scene, NAV, selectedIndex.toFloat(), enabled) { onSelect(it.roundToInt()) }
             .padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { index, label ->
                 val active = selectedIndex == index
@@ -117,14 +120,14 @@ fun MreNavigation(
                     .semantics(mergeDescendants = true) {
                         selected = active
                         role = Role.Tab
-                        onClick { select(index); true }
+                        if (enabled) onClick { select(index); true } else disabled()
                     }
                     .onKeyEvent { e ->
                         if (e.type == KeyEventType.KeyUp && (e.key == Key.Enter || e.key == Key.Spacebar || e.key == Key.DirectionCenter)) {
                             select(index)
                             true
                         } else false
-                    }.focusable(),
+                    }.focusable(enabled),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Box(Modifier.size(25.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
                         icon(index, ink)
@@ -143,24 +146,25 @@ fun MreNavigation(
 fun MreSlider(
     value: Float, onValueChange: (Float) -> Unit, label: String,
     modifier: Modifier = Modifier, dark: Boolean = false, reducedMotion: Boolean = false,
-    preferVulkan: Boolean = true, onRenderer: (MreRenderer) -> Unit = {}
+    preferVulkan: Boolean = true, onRenderer: (MreRenderer) -> Unit = {}, enabled: Boolean = true,
+    onFrame: ((MreRenderer) -> Unit)? = null
 ) {
     require(value in 0f..1f)
-    val scene = rememberScene(SLIDER, value, reducedMotion)
+    val scene = rememberScene(SLIDER, value, reducedMotion, onFrame)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     fun change(next: Float): Boolean {
-        if (!next.isFinite()) return false
+        if (!enabled || !next.isFinite()) return false
         val v = next.coerceIn(0f, 1f)
         if (v == value) return false
         scene.input(v, TAP)
         onValueChange(v)
         return true
     }
-    Box(modifier.fillMaxWidth().height(72.dp).track(scene, SLIDER, value, onValueChange)
+    Box(modifier.fillMaxWidth().height(72.dp).track(scene, SLIDER, value, enabled, onValueChange)
         .semantics {
             contentDescription = label
             progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
-            setProgress { change(it) }
+            if (enabled) setProgress { change(it) } else disabled()
         }.onKeyEvent {
             val step = if (rtl) -.05f else .05f
             if (it.type != KeyEventType.KeyDown) false else when (it.key) {
@@ -168,7 +172,7 @@ fun MreSlider(
                 Key.DirectionRight -> change(value + step)
                 else -> false
             }
-        }.focusable()) {
+        }.focusable(enabled)) {
         GlassSurface(scene,SLIDER,dark,preferVulkan,onRenderer,Modifier.matchParentSize())
     }
 }

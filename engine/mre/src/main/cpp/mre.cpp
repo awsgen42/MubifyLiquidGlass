@@ -12,11 +12,36 @@ constexpr float unit(float n) { return clamp(n, 0.f, 1.f); }
 
 } // namespace
 
+float Engine::Flow::speed(float velocity) const noexcept {
+    return clamp(velocity * gain, -1.f, 1.f);
+}
+
+// Integrate a 12 ms relaxation alongside the position spring, using its four
+// velocity samples. Signed flow steers the rim. The load on the glass depends
+// on speed magnitude, so it stays continuous as opposite currents cancel.
+void Engine::Flow::follow(float v1, float v2, float v3, float v4, float dt) noexcept {
+    const float t = dt / .012f;
+    const auto relax = [t](float x, float a, float b, float c, float d) {
+        const float k1 = a - x;
+        const float k2 = b - x - .5f * t * k1;
+        const float k3 = c - x - .5f * t * k2;
+        const float k4 = d - x - t * k3;
+        return x + (t / 6.f) * (k1 + 2.f * (k2 + k3) + k4);
+    };
+    const float a = speed(v1), b = speed(v2), c = speed(v3), d = speed(v4);
+    direction = clamp(relax(direction, a, b, c, d), -1.f, 1.f);
+    strain = unit(relax(strain, absf(a), absf(b), absf(c), absf(d)));
+}
+
 // Integrate the second-order system x'' = w²(target - x) - 2*z*w*x'.
 // Fourth-order Runge-Kutta in bounded substeps keeps release and reversal
 // continuous even on irregular frame intervals, without a math runtime.
-void Engine::Spring::integrate(float to, float omega, float damping, float dt) noexcept {
-    if (x == to && v == 0.f) return;
+void Engine::Spring::integrate(float to, float omega, float damping, float dt,
+                               Flow* flow) noexcept {
+    if (x == to && v == 0.f) {
+        if (flow && flow->strain > 0.f) flow->follow(0.f, 0.f, 0.f, 0.f, dt);
+        return;
+    }
     const float k = omega * omega;
     const float c = 2.f * damping * omega;
     const auto acceleration = [=](float p, float rate) { return k * (to - p) - c * rate; };
@@ -28,6 +53,7 @@ void Engine::Spring::integrate(float to, float omega, float damping, float dt) n
     const float a3 = acceleration(x + half * v2, v3);
     const float v4 = v + dt * a3;
     const float a4 = acceleration(x + dt * v3, v4);
+    if (flow) flow->follow(v, v2, v3, v4, dt);
     x += (dt / 6.f) * (v + 2.f * (v2 + v3) + v4);
     v += (dt / 6.f) * (a1 + 2.f * (a2 + a3) + a4);
 }
@@ -46,6 +72,8 @@ void Engine::reset(int tab, float value) noexcept {
     kind_ = -1;
     phase_ = Release;
     first_ = true;
+    flow_.gain = 0.f;
+    flow_.clear();
     position_.snap(0.f);
     expansion_.snap(0.f);
     lift_.snap(0.f);
@@ -60,6 +88,8 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
         kind_ = kind;
         phase_ = Release;
         pulse_ = coast_ = 0.f;
+        flow_.gain = nav ? .095f : .18f;
+        flow_.clear();
         position_.snap(nav ? seedTab_ : seedValue_);
         expansion_.snap(0.f);
         lift_.snap(0.f);
@@ -84,6 +114,7 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
     phase_ = phase;
     lastTarget_ = target;
     if (reduced) {
+        flow_.clear();
         position_.snap(target);
         expansion_.snap(0.f);
         lift_.snap(0.f);
@@ -100,7 +131,7 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
         if (pulse_ > 0.f && pulse_ < h) h = pulse_;
         if (coast_ > 0.f && coast_ < h) h = coast_;
         const bool up = held || pulse_ > 0.f || coast_ > 0.f;
-        position_.integrate(target, follow, held ? 1.f : .86f, h);
+        position_.integrate(target, follow, held ? 1.f : .86f, h, &flow_);
         if (position_.x < 0.f || position_.x > end)
             position_.snap(clamp(position_.x, 0.f, end));
         expansion_.integrate(up ? 1.f : 0.f, up ? 41.f : 25.f, up ? .76f : .83f, h);
@@ -117,6 +148,8 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
     const bool stopped = position_.settle(target);
     const bool sized = expansion_.settle(level);
     const bool lit = lift_.settle(level);
+    // The wake cannot keep the frame clock running or survive an idle hold.
+    if (stopped && ((sized && lit && !timed) || flow_.strain < .0001f)) flow_.clear();
     emit(out, false);
     return timed || !stopped || !sized || !lit;
 }
@@ -136,15 +169,21 @@ void Engine::emit(float* out, bool reduced) noexcept {
     const bool nav = kind_ == Navigation;
     const float distance = position_.x;
     const float expansion = unit(expansion_.x);
-    const float lift = unit(lift_.x);
-    const float speed = clamp(position_.v * (nav ? .095f : .18f), -1.f, 1.f);
-    const float shear = speed * lift;
-    const float strain = absf(shear);
-    const float sx = 1.f + expansion * (nav ? .25f : .14f) + .065f * strain;
-    const float sy = 1.f + expansion * (nav ? .30f : .20f) - .028f * strain * expansion;
-    const float depth = nav ? (.025f * expansion + .018f * strain) : 0.f;
-    const float refraction = .54f + .32f * lift + .12f * strain;
-    const float split = reduced ? 0.f : unit(strain * .84f);
+    const float speed = flow_.speed(position_.v);
+    const float travel = absf(speed);
+    const float load = .25f * travel + .75f * flow_.strain;
+    const float baseLift = unit(lift_.x);
+    const float lift = baseLift + .42f * load * baseLift * (1.f - baseLift);
+    const float shear = (.25f * speed + .75f * flow_.direction) * lift;
+    const float strain = load * lift;
+    const float sx = 1.f + expansion * (nav ? .25f : .14f) + .068f * strain;
+    const float sy = 1.f + expansion * (nav ? .30f : .20f) - .032f * strain * expansion;
+    const float depth = nav ? (.025f * expansion + .022f * strain) : 0.f;
+    const float refraction = unit(.54f + .32f * lift + .14f * strain);
+    // The elastic shape can lag. The color split must stop at zero velocity
+    // and fade out near rest, even when the lens remains fully raised.
+    const float split = reduced ? 0.f :
+        unit(lift * travel * (1.48f - .48f * travel) * unit(travel * 20.f));
     const float center = nav ? (distance + .5f) / 3.f : distance;
     const float fill = nav ? 0.f : distance;
 

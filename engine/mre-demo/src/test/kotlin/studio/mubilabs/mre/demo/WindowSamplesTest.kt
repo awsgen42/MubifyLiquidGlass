@@ -1,0 +1,59 @@
+package studio.mubilabs.mre.demo
+
+import org.junit.Assert.*
+import org.junit.Test
+import studio.mubilabs.mre.MreRenderer
+
+class WindowSamplesTest {
+    @Test fun frameReportsStayWithTheirOwnControlAndBackend() {
+        val counters = ControlCounters()
+        val start = System.nanoTime()
+        repeat(8) {
+            counters.navbarFrame(MreRenderer.Vulkan)
+            counters.sliderFrame(MreRenderer.Canvas)
+        }
+        val end = System.nanoTime() + 1_000_000L
+        assertNotNull(counters.navRate(MreRenderer.Vulkan, start, end))
+        assertNotNull(counters.sliderRate(MreRenderer.Canvas, start, end))
+        assertNull(counters.sliderRate(MreRenderer.Vulkan, start, end))
+        assertNull(counters.navRate(MreRenderer.Canvas, start, end))
+    }
+
+    @Test fun countsOnlyTheMeasuredWindowAndToleratesDuplicateReports() {
+        val samples = WindowSamples()
+        repeat(560) {
+            val t = (it + 1L) * 10_000_000L
+            samples.add(t, if (it == 55) 2 else 0)
+            samples.add(t, 5)
+            samples.add(t - 1, 5)
+        }
+        val result = checkNotNull(samples.read(500_000_000L,5_500_000_000L))
+        assertEquals(500, result.frames)
+        assertEquals(100.0, result.fps, .0001)
+        assertEquals(10.0, result.p95ms, .0001)
+        assertEquals(2, result.missed)
+    }
+
+    @Test fun computesNearestRankIntervalsAndClearsIdleDisplay() {
+        val samples = WindowSamples()
+        var t = 1_000_000_000L
+        samples.add(t, 0)
+        repeat(20) {
+            t += if (it < 2) 34_000_000L else 17_000_000L
+            samples.add(t, 0)
+        }
+        assertEquals(34.0, samples.read(0L, t + 1)!!.p95ms, .0001)
+        assertNotNull(samples.read(0L, t + 1, true))
+        assertNull(samples.read(0L, t + 300_000_000L, true))
+        assertNull(samples.read(t, t + 1))
+    }
+
+    @Test fun newestFramesSurviveWrappingAtHighRefreshRates() {
+        val samples = WindowSamples()
+        repeat(10000) { samples.add((it + 1L) * 5_000_000L, 0) }
+        val result = checkNotNull(samples.read(45_000_000_001L, 50_000_000_001L))
+        assertEquals(1000, result.frames)
+        assertEquals(200.0, result.fps, .0001)
+        assertEquals(5.0, result.p95ms, .0001)
+    }
+}

@@ -32,7 +32,10 @@ internal class Scene(private val kind: Int, initial: Float) {
     private val frame = FloatArray(32)
     private var revision by mutableIntStateOf(0)
     // This callback and all state changes run on the UI thread. The render
-    // worker copies the 20 push constants before leaving the callback.
+    // worker copies the 24 push constants before leaving the callback.
+    // Called on the UI thread when a Canvas draw completes or a Vulkan
+    // SurfaceTexture is updated. Neither event implies display scanout.
+    var onFrame: ((MreRenderer) -> Unit)? = null
     var presenter: ((FloatArray) -> Unit)? = null
     fun refresh() { presenter?.invoke(frame) }
     private val events = Channel<Unit>(Channel.CONFLATED)
@@ -91,10 +94,13 @@ internal class Scene(private val kind: Int, initial: Float) {
     }
 }
 
-@Composable internal fun rememberScene(kind: Int, value: Float, reduced: Boolean): Scene {
+@Composable internal fun rememberScene(kind: Int, value: Float, reduced: Boolean, onFrame: ((MreRenderer) -> Unit)?): Scene {
     val scene = remember(kind) { Scene(kind, value) }
     val view = LocalView.current
-    SideEffect { scene.sync(value, reduced) }
+    SideEffect {
+        scene.onFrame = onFrame
+        scene.sync(value, reduced)
+    }
     LaunchedEffect(scene, view) {
         scene.drive(view.display?.refreshRate ?: 60f, coroutineContext[MotionDurationScale])
     }

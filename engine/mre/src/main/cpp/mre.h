@@ -27,15 +27,23 @@ public:
     //           Coordinates relative to the rail or slider travel area.
     //           Slider Lens and Foreground sizes multiply the nominal thumb size.
     //           The Fill record is empty for navigation. Keep all four slots stable.
-    // [31]     signed directional deformation, -1..1
+    // [31]     signed directional deformation, -1..1. Briefly trails [3]
+    //          during a reversal. Dispersion still follows current travel.
     bool step(float dtSeconds, int kind, float target, int phase,
               bool reduced, float* out) noexcept;
 
 private:
+    struct Flow {
+        float gain, direction, strain;
+        float speed(float velocity) const noexcept;
+        void follow(float v1, float v2, float v3, float v4, float dt) noexcept;
+        void clear() noexcept { direction = strain = 0.f; }
+    };
     struct Spring {
         float x, v;
         void snap(float to) noexcept { x = to; v = 0.f; }
-        void integrate(float to, float omega, float damping, float dt) noexcept;
+        void integrate(float to, float omega, float damping, float dt,
+                       Flow* flow = nullptr) noexcept;
         bool settle(float to) noexcept;
     };
     // Parent-first bounds. A child center is relative to its parent's center.
@@ -46,6 +54,7 @@ private:
     };
     Layer tree_[LayerCount];
     Spring position_, expansion_, lift_;
+    Flow flow_;
     float seedTab_, seedValue_, lastTarget_, pulse_, coast_;
     float prevDepth_, prevRefraction_, prevSplit_, prevShear_, prevLift_;
     int kind_, phase_;

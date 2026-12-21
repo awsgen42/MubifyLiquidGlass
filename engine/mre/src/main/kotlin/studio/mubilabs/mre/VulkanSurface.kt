@@ -1,7 +1,10 @@
 package studio.mubilabs.mre
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -33,13 +36,13 @@ internal object VkBridge {
         }
     }
     external fun open(surface: Surface): Long
-    external fun present(handle: Long, params: FloatArray): Boolean
+    external fun present(handle: Long, params: FloatArray, upload: Bitmap?): Boolean
     external fun close(handle: Long)
 }
 
-// Exact 5 × vec4 layout shared by the fragment shader and the offscreen test.
+// Exact 6 × vec4 layout shared by the fragment shader and the offscreen test.
 internal fun packFrame(p: FloatArray, width: Int, height: Int, density: Float,
-                       kind: Int, dark: Boolean, f: FloatArray) {
+                       kind: Int, dark: Boolean, f: FloatArray, frame: BackdropFrame?) {
     p[0] = width.toFloat()
     p[1] = height.toFloat()
     p[2] = density
@@ -49,6 +52,14 @@ internal fun packFrame(p: FloatArray, width: Int, height: Int, density: Float,
     p[14] = if (dark) 1f else 0f
     p[15] = f[19]
     f.copyInto(p, 16, 22, 26)
+    if (frame == null) {
+        p.fill(0f, 20, 24)
+    } else {
+        p[20] = frame.left / frame.bitmap.width
+        p[21] = frame.top / frame.bitmap.height
+        p[22] = frame.width / frame.bitmap.width
+        p[23] = frame.height / frame.bitmap.height
+    }
 }
 
 /** Each surface has one owner. Coalesce frames instead of building up a gesture
@@ -63,17 +74,20 @@ private class RenderWorker(
     private val thread = HandlerThread("MRE-VK-$kind").apply { start() }
     private val worker = Handler(thread.looper)
     private val lock = Any()
-    private val latest = FloatArray(20)
-    private val active = FloatArray(20)
+    private val latest = FloatArray(24)
+    private val active = FloatArray(24)
+    private var latestBitmap: Bitmap? = null
+    private var uploaded: Bitmap? = null
     private var queued = false
     @Volatile private var closing = false
     private var handle = 0L
     private var attempted = false
     private var submitted = false
     private val draw = Runnable {
-        synchronized(lock) {
+        val pixels = synchronized(lock) {
             latest.copyInto(active)
             queued = false
+            latestBitmap
         }
         if (closing) return@Runnable
         val ok = try {
@@ -86,7 +100,12 @@ private class RenderWorker(
                     surface.release()
                 }
             }
-            handle != 0L && VkBridge.present(handle, active)
+            // Resolve image changes on the worker after coalescing. Dropping a
+            // queued pose must never drop its source image or pair two frames.
+            val upload = if (pixels !== uploaded) pixels else null
+            val shown = handle != 0L && VkBridge.present(handle, active, upload)
+            if (shown && upload != null) uploaded = upload
+            shown
         } catch (e: RuntimeException) {
             Log.w("MRE","Window lost", e)
             false
@@ -101,10 +120,11 @@ private class RenderWorker(
         if (!ok && !closing) failed(this)
     }
 
-    fun offer(width: Int, height: Int, density: Float, dark: Boolean, frame: FloatArray) {
+    fun offer(width: Int, height: Int, density: Float, dark: Boolean, frame: FloatArray, art: BackdropFrame?) {
         if (closing || width <= 0 || height <= 0) return
         synchronized(lock) {
-            packFrame(latest, width, height, density, kind, dark, frame)
+            packFrame(latest, width, height, density, kind, dark, frame, art)
+            latestBitmap = art?.bitmap
             if (!queued) {
                 queued = true
                 worker.post(draw)
@@ -129,7 +149,7 @@ private class RenderWorker(
 }
 
 /** TextureView composes the premultiplied Vulkan image between the demo
- * artwork and the live Compose text. No readback or bitmap upload is needed.
+ * artwork and the live Compose text. Only a changed image needs uploading.
  */
 private class GlassTexture(context: Context, private val kind: Int, private val scene: Scene,
                            private val changed: (MreRenderer) -> Unit) :
@@ -138,11 +158,12 @@ private class GlassTexture(context: Context, private val kind: Int, private val 
     private var worker: RenderWorker? = null
     private var dark = false
     private var density = 1f
+    private var art: BackdropFrame? = null
     private var submitted = false
     private var updated = false
     private var ready = false
     private var failed = false
-    private val send: (FloatArray) -> Unit = { f -> worker?.offer(width, height, density, dark, f) }
+    private val send: (FloatArray) -> Unit = { f -> worker?.offer(width, height, density, dark, f, art) }
     private val watchdog = Runnable { if (!ready && isAttachedToWindow) fallback() }
 
     init {
@@ -152,9 +173,10 @@ private class GlassTexture(context: Context, private val kind: Int, private val 
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         surfaceTextureListener = this
     }
-    fun bind(night: Boolean, d: Float, rtl: Boolean) {
+    fun bind(night: Boolean, d: Float, rtl: Boolean, backdrop: BackdropFrame?) {
         scaleX = if (rtl) -1f else 1f
-        if (dark != night || density != d) {
+        if (dark != night || density != d || art != backdrop) {
+            art = backdrop
             dark = night
             density = d
             if (worker != null) scene.refresh()
@@ -202,6 +224,7 @@ private class GlassTexture(context: Context, private val kind: Int, private val 
     override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
         updated = true
         checkVisible()
+        if (ready && !failed && scene.presenter === send) scene.onFrame?.invoke(MreRenderer.Vulkan)
     }
     private fun checkVisible() {
         if (submitted && updated && !ready && !failed && worker != null) {
@@ -242,13 +265,21 @@ internal fun GlassSurface(scene: Scene, kind: Int, dark: Boolean, preferVulkan: 
         })
     }
     LaunchedEffect(state) { notify(state) }
-    Box(modifier) {
+    val layer = LocalArt.current
+    val anchor = layer?.anchor
+    var relative by remember(anchor) { mutableStateOf<Rect?>(null) }
+    val art = remember(layer, relative, rtl) { relative?.let { layer?.frame(it, rtl) } }
+    val positioning = if (anchor == null) Modifier else Modifier.onGloballyPositioned {
+        relative = anchor.relative(it)
+    }
+    Box(modifier.then(positioning)) {
         if (state != MreRenderer.Vulkan) {
             Canvas(Modifier.matchParentSize()) {
                 val frame = scene.read()
                 scale(if (rtl) -1f else 1f, 1f, center) {
-                    if (kind == NAV) drawMreNav(frame, dark) else drawMreSlider(frame, dark)
+                    if (kind == NAV) drawMreNav(frame, dark, art) else drawMreSlider(frame, dark, art)
                 }
+                if (state != MreRenderer.Starting) scene.onFrame?.invoke(state)
             }
         }
         if (supported && state != MreRenderer.Fallback) {
@@ -256,7 +287,7 @@ internal fun GlassSurface(scene: Scene, kind: Int, dark: Boolean, preferVulkan: 
                 AndroidView(
                     factory = { ctx -> GlassTexture(ctx,kind,scene) { state = it } },
                     modifier = Modifier.matchParentSize(),
-                    update = { it.bind(dark,d,rtl) }
+                    update = { it.bind(dark,d,rtl,art) }
                 )
             }
         }

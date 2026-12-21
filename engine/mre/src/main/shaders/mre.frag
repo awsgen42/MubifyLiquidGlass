@@ -1,14 +1,16 @@
 #version 450
 layout(location = 0) out vec4 color;
 
-// All five records are updated together from one native frame.
+// All six records are updated together from one native frame.
 layout(push_constant, std430) uniform Frame {
     vec4 view;   // extent in pixels, density, kind (0 navigation, 1 slider)
     vec4 state;  // logical position, expansion, optical lift, signed velocity
     vec4 form;   // scale XY, inward depth / rail height, refraction
     vec4 light;  // dispersion, directional flex, dark mode, slider fill
     vec4 lens;   // center XY, size XY in the native layer's coordinate system
+    vec4 backdrop; // UV offset XY and scale ZW of the shared artwork
 } pc;
+layout(set = 0, binding = 0) uniform sampler2D artwork;
 
 const vec3 ink = vec3(20.0, 33.0, 52.0) / 255.0;
 const vec3 blue = vec3(20.0, 118.0, 255.0) / 255.0;
@@ -82,6 +84,20 @@ vec4 material(vec2 p, float width, float cx, float rx, float aa) {
     return pc.view.w < 0.5 ? rail(p, width, cx, rx, aa) : slider(p, width, cx, rx, aa);
 }
 
+// The bitmap and the surface share a coordinate system. Explicit level 0
+// keeps texture reads defined even when only the bevel takes the RGB path.
+vec3 transmitted(vec2 point, vec2 extent, vec2 split) {
+    vec2 dpToUv = pc.backdrop.zw / extent;
+    vec2 uv = pc.backdrop.xy + (point / extent + vec2(0.0, 0.5)) * pc.backdrop.zw;
+    vec3 rgb = textureLod(artwork, uv, 0.0).rgb;
+    if (dot(split, split) > 0.0004) {
+        vec2 shift = dpToUv * split;
+        rgb.r = textureLod(artwork, uv + shift, 0.0).r;
+        rgb.b = textureLod(artwork, uv - shift, 0.0).b;
+    }
+    return rgb;
+}
+
 void main() {
     float density = max(pc.view.z, 0.25);
     vec2 extent = pc.view.xy / density;
@@ -100,44 +116,75 @@ void main() {
     float cx = nav ? clamp(5.0 + (width - 10.0) * pc.lens.x, rx + 2.0, width - rx - 2.0)
                    : 36.0 + (width - 72.0) * pc.lens.x;
     float lift = pc.state.z;
+    float flex = pc.light.y;
     float cy = (pc.lens.y - 0.5) * (nav ? 68.0 : 36.0) - (nav ? 0.0 : 1.65 * lift);
     vec2 local = p - vec2(cx, cy);
+
+    // The leading side swells and the trailing side contracts. The signed
+    // velocity is spring-driven, so a reversal passes through a symmetric lens.
+    float slope = (nav ? 0.115 : 0.145) * flex / rx;
+    float aspect = 1.0 + slope * local.x;
+    vec2 q = vec2(local.x, local.y / aspect);
     float radius = min(rx, ry);
     vec2 span = vec2(rx, ry) - radius;
-    vec2 delta = local - clamp(local, -span, span);
+    vec2 delta = q - clamp(q, -span, span);
     float distanceToAxis = length(delta);
     float sd = distanceToAxis - radius;
-
-    // The center transmits the underlying geometry unchanged. No edge
-    // optics or chromatic resampling on clear interior and distant pixels.
-    float band = min(nav ? 9.5 : 6.5, radius * 0.55);
-    if (sd > 8.0 || sd < -band) {
+    if (sd > 8.0) {
         color = material(p, width, cx, rx, aa);
         return;
     }
 
-    vec2 normal = delta / max(0.001, distanceToAxis);
+    // Transform the distance gradient by the transpose of the deformation
+    // Jacobian. No normalization of a zero-length vector on the center axis.
+    vec2 grad = vec2(delta.x - slope * q.y * delta.y / aspect, delta.y / aspect);
+    vec2 normal = grad * inversesqrt(max(dot(grad, grad), 0.000001));
+    float band = min(nav ? 12.5 : 8.5, radius * 0.60);
     float depth = clamp(-sd / band, 0.0, 1.0);
     float edge = 1.0 - smoothstep(0.0, 1.0, depth);
     float inside = coverage(sd, aa);
-    float flex = pc.light.y;
     // Snell projection through a finite bevel, air to glass (n = 1.5).
     // tan(i - t) = (s - s/k) / (1 + s*s/k), s = tan(i).
     float s = 3.8 * edge;
     float k = sqrt(2.25 + 1.25*s*s);
     float bend = s * (k - 1.0) / (k + s*s);
-    float thickness = (nav ? 6.2 : 3.5) * (0.88 + 0.12 * lift + 0.09 * normal.x * flex);
-    vec2 projected = p + normal * (bend * thickness * pc.form.w * inside);
+    float flow = 0.93 + 0.14 * lift + 0.12 * normal.x * flex;
+    vec2 ray = normal * (bend * pc.form.w * flow);
+    vec2 projected = p + ray * (nav ? 6.2 : 3.5) * inside;
     vec4 c = material(projected, width, cx, rx, aa);
 
-    // Restrict dispersion to the moving shoulder. Samples only separate
-    // colors already present on the rail and never color a uniform field.
-    float split = pc.light.x * edge * inside * min(1.0, abs(pc.state.w) * 4.0);
-    if (split > 0.006) {
-        vec2 shift = normal * (0.86 * split * sign(pc.state.w));
-        vec4 red = material(projected + shift, width, cx, rx, aa);
-        vec4 blueSample = material(projected - shift, width, cx, rx, aa);
-        c = vec4(red.r, c.g, blueSample.b, max(c.a, max(red.a, blueSample.a)));
+    if (inside > 0.0 && pc.backdrop.z != 0.0) {
+        // The art sits behind the rail. Its greater depth produces a larger
+        // displacement. A convergent central field magnifies the background,
+        // easing out before the rim where the ray exits toward the shoulders.
+        float power = pc.form.w;
+        float zoom = power * (0.26 - 0.13 * edge);
+        vec2 point = p - local * zoom;
+        point += ray * (nav ? 19.0 : 12.5);
+        point.x -= flex * power * (1.4 + 1.8 * edge);
+        // Split only moving edges. The straight lips have much less
+        // dispersion than the rounded ends. Uniform artwork stays neutral.
+        float dispersion = pc.light.x * edge * (0.18 + 0.82 * abs(normal.x));
+        vec2 split = normal * (1.22 * dispersion * sign(pc.state.w));
+        vec3 scene = transmitted(point, extent, split);
+
+        // The raised lens opens a clear aperture through the translucent
+        // navigation rail. Keep a neutral backing under the fixed glyphs
+        // only when the wallpaper would otherwise compete with them.
+        vec4 cover = c;
+        if (nav) {
+            float luma = dot(scene, vec3(0.2126, 0.7152, 0.0722));
+            float risk = dark ? smoothstep(0.24, 0.82, luma)
+                              : 1.0 - smoothstep(0.24, 0.82, luma);
+            float center = 1.0 - smoothstep(0.32, 0.92, abs(local.x) / rx);
+            cover *= 0.16 + (1.0 - edge) * (0.08 + 0.58 * center * risk);
+        }
+        vec3 through = cover.rgb + scene * (1.0 - cover.a);
+        c = mix(c, vec4(through, 1.0), inside);
+    }
+    if (sd < -band) {
+        color = c;
+        return;
     }
 
     float grazing = 1.0 - inversesqrt(1.0 + s*s);
@@ -147,19 +194,19 @@ void main() {
     float drop = (1.0 - inside) * (1.0 - smoothstep(0.0, 5.5 + lift * 2.0, sd));
     c = over(c, shade, drop * (0.035 + 0.083 * down));
     float contact = coverage(abs(sd - 0.27) - 0.85, aa);
-    c = over(c, shade, contact * (dark ? 0.51 : 0.21) * (0.60 + 0.40 * down));
+    c = over(c, shade, contact * (dark ? 0.51 : 0.23) * (0.60 + 0.40 * down));
     float lip = smoothstep(0.0, 1.7, -sd) * edge;
-    c = over(c, white, lip * (dark ? 0.10 : 0.25) * (1.0 - 0.45 * down));
+    c = over(c, white, lip * (dark ? 0.095 : 0.185) * (1.0 - 0.45 * down));
     float stripe = coverage(abs(sd + 2.6) - 0.74, aa + 0.45);
     c = over(c, shade, stripe * normal.y * normal.y * (0.065 + 0.027 * lift));
 
     // Two opposing glints follow the surface normal and tilt in motion.
-    vec2 lightDir = normalize(vec2(-0.72 + 0.20 * flex, -0.82));
+    vec2 lightDir = normalize(vec2(-0.72 + 0.37 * flex, -0.82));
     float spec = abs(dot(lightDir, normal));
     spec *= spec; spec *= spec; spec *= spec; spec *= spec;
     float rim = coverage(abs(sd + 0.14) - 0.43, aa);
     float reflection = clamp(0.47 + fresnel + 0.28 * spec - 0.17 * down, 0.0, 1.0);
     c = over(c, white, rim * reflection * (dark ? 0.82 : 1.0));
-    float highlight = coverage(abs(sd + 1.18) - 0.59, aa) * spec;
+    float highlight = coverage(abs(sd + (1.18 + 0.35 * lift)) - 0.59, aa) * spec;
     color = over(c, white, highlight * (0.63 + 0.29 * lift));
 }
