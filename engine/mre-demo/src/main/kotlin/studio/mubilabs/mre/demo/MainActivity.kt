@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import studio.mubilabs.mre.MreNavigation
 import studio.mubilabs.mre.MreSlider
+import studio.mubilabs.mre.MreRenderer
 import kotlin.math.roundToInt
 
 private val tabs = listOf("Home", "Search", "Profile")
@@ -67,6 +68,9 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
     var selected by rememberSaveable { mutableIntStateOf(1) }
     var intensity by rememberSaveable { mutableFloatStateOf(.65f) }
     var reduced by rememberSaveable { mutableStateOf(false) }
+    var vulkan by rememberSaveable { mutableStateOf(true) }
+    var navBackend by remember { mutableStateOf(MreRenderer.Starting) }
+    var sliderBackend by remember { mutableStateOf(MreRenderer.Starting) }
     val page = if (dark) Color(0xFF090F1B) else Color(0xFFF3F6FB)
     val surface = if (dark) Color(0xFF171F30) else Color.White
     val ink = if (dark) Color(0xFFF4F7FF) else textDay
@@ -92,6 +96,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                     selected=1
                     intensity=.65f
                     reduced=false
+                    vulkan=true
                 }
                 Spacer(Modifier.width(8.dp))
                 RoundAction(if(dark)"day" else "night",
@@ -101,7 +106,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Box(Modifier.size(7.dp).background(accent,CircleShape))
                 Spacer(Modifier.width(7.dp))
-                Label("PHASE 01",accent,11,FontWeight.Bold,spacing=1.6f)
+                Label("PHASE 02",accent,11,FontWeight.Bold,spacing=1.6f)
             }
             Label("Render Engine",ink,34,FontWeight.Bold,Modifier.padding(top=4.dp),-1.3f)
             Spacer(Modifier.height(19.dp))
@@ -114,7 +119,8 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 }
                 Spacer(Modifier.height(15.dp))
                 MreNavigation(tabs,selected,{ selected=it }, Modifier.padding(horizontal=12.dp),
-                    dark=dark,reducedMotion=reduced) { i,color -> Symbol(tabs[i],color,Modifier.size(25.dp)) }
+                    dark=dark,reducedMotion=reduced,preferVulkan=vulkan,
+                    onRenderer={navBackend=it}) { i,color -> Symbol(tabs[i],color,Modifier.size(25.dp)) }
                 Spacer(Modifier.height(38.dp))
             }
             Label("Hold a tab or drag the lens across the bar.",muted,13,
@@ -127,7 +133,8 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         Modifier.background(wash,CircleShape).padding(horizontal=12.dp,vertical=6.dp))
                 }
                 MreSlider(intensity,{ intensity=it },"Intensity", Modifier.padding(horizontal=5.dp),
-                    dark=dark,reducedMotion=reduced)
+                    dark=dark,reducedMotion=reduced,preferVulkan=vulkan,
+                    onRenderer={sliderBackend=it})
                 Box(Modifier.padding(horizontal=20.dp).fillMaxWidth().height(1.dp).background(outline))
                 Row(Modifier.fillMaxWidth().toggleable(value=reduced,role=Role.Switch,onValueChange={reduced=it})
                     .padding(horizontal=20.dp).heightIn(min=58.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -141,9 +148,44 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(top=20.dp,bottom=8.dp),horizontalArrangement=Arrangement.Center) {
-                Label("C++20 core   ·   Compose Canvas",muted,12,FontWeight.Medium)
+            Spacer(Modifier.height(14.dp))
+            Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)
+                .padding(bottom=16.dp)) {
+                Row(Modifier.fillMaxWidth().toggleable(value=vulkan,role=Role.Switch,onValueChange={vulkan=it})
+                    .heightIn(min=58.dp).padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Label("Vulkan rendering",ink,16,FontWeight.SemiBold,Modifier.weight(1f))
+                    Box(Modifier.size(47.dp,28.dp).background(if (vulkan) blue else
+                        if (dark) Color(0xFF475673) else Color(0xFFD2DAE6),CircleShape).padding(3.dp),
+                        contentAlignment=if(vulkan) Alignment.CenterEnd else Alignment.CenterStart) {
+                        Box(Modifier.size(22.dp).background(Color.White,CircleShape))
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Backend("Navbar",navBackend,muted,accent,Modifier.weight(1f))
+                    Backend("Slider",sliderBackend,muted,accent,Modifier.weight(1f))
+                }
+                if (vulkan && (navBackend == MreRenderer.Fallback || sliderBackend == MreRenderer.Fallback)) {
+                    Label("Vulkan unavailable. Canvas is handling the affected controls.",muted,12,
+                        modifier=Modifier.padding(start=20.dp,end=20.dp,top=10.dp))
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun Backend(name: String, mode: MreRenderer, muted: Color, accent: Color, modifier: Modifier) {
+    val label = when (mode) {
+        MreRenderer.Starting -> "Starting…"
+        MreRenderer.Vulkan -> "Vulkan"
+        MreRenderer.Canvas, MreRenderer.Fallback -> "Canvas"
+    }
+    Row(modifier,verticalAlignment=Alignment.CenterVertically) {
+        Label(name,muted,13)
+        Spacer(Modifier.width(7.dp))
+        Box(Modifier.size(6.dp).background(if(mode==MreRenderer.Vulkan) Color(0xFF16B780)
+            else muted.copy(.55f),CircleShape))
+        Spacer(Modifier.width(4.dp))
+        Label(label,if(mode==MreRenderer.Vulkan)accent else muted,13,FontWeight.SemiBold)
     }
 }

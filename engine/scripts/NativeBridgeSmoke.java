@@ -5,7 +5,7 @@ import java.util.Arrays;
 
 // Match the Kotlin object's instance-method ABI without loading the Android runtime.
 final class NativeBridge {
-    static { System.loadLibrary("mre_phase01"); }
+    static { System.loadLibrary("mre_phase02"); }
     native int capacity();
     native void initialize(ByteBuffer storage, int tab, float value);
     native boolean advance(ByteBuffer storage, float dt, int kind, float target,

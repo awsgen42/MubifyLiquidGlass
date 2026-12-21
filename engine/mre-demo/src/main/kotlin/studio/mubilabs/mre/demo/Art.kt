@@ -24,9 +24,9 @@ internal fun Symbol(name: String, color: Color, modifier: Modifier = Modifier.si
                     }, color, style = line)
                     drawPath(Path().apply {
                         moveTo(4f,11.5f); lineTo(12f,5f); lineTo(20f,11.5f)
-                        lineTo(20f,20f); quadraticBezierTo(20f,22f,18f,22f)
+                        lineTo(20f,20f); quadraticTo(20f,22f,18f,22f)
                         lineTo(14.5f,22f); lineTo(14.5f,15f); lineTo(9.5f,15f)
-                        lineTo(9.5f,22f); lineTo(6f,22f); quadraticBezierTo(4f,22f,4f,20f); close()
+                        lineTo(9.5f,22f); lineTo(6f,22f); quadraticTo(4f,22f,4f,20f); close()
                     }, color)
                 }
                 "Search" -> {
@@ -43,7 +43,7 @@ internal fun Symbol(name: String, color: Color, modifier: Modifier = Modifier.si
                 }
                 "night" -> drawPath(Path().apply {
                     moveTo(21f,14f); cubicTo(16f,24f,1f,20f,3.5f,9.5f)
-                    quadraticBezierTo(5f,4f,11f,3f); cubicTo(7f,11f,15f,17f,21f,14f)
+                    quadraticTo(5f,4f,11f,3f); cubicTo(7f,11f,15f,17f,21f,14f)
                 }, color)
                 "day" -> {
                     drawCircle(color,4.4f,p(12,12),style=line)

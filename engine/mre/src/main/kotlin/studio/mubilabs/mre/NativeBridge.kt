@@ -11,7 +11,7 @@ internal object NativeBridge {
         // A JVM test may supply a host build of the same two C++ translation units.
         val host = if (System.getProperty("java.vm.name") == "Dalvik") null
             else System.getProperty("mre.hostLibrary")
-        if (host == null) System.loadLibrary("mre_phase01") else System.load(host)
+        if (host == null) System.loadLibrary("mre_phase02") else System.load(host)
     }
     external fun capacity(): Int
     external fun initialize(storage: ByteBuffer, tab: Int, value: Float)
@@ -31,6 +31,10 @@ internal class Scene(private val kind: Int, initial: Float) {
     private val memory = ByteBuffer.allocateDirect(NativeBridge.capacity())
     private val frame = FloatArray(32)
     private var revision by mutableIntStateOf(0)
+    // This callback and all state changes run on the UI thread. The render
+    // worker copies the 20 push constants before leaving the callback.
+    var presenter: ((FloatArray) -> Unit)? = null
+    fun refresh() { presenter?.invoke(frame) }
     private val events = Channel<Unit>(Channel.CONFLATED)
     private var phase = RELEASE
     private var target = initial
@@ -78,7 +82,10 @@ internal class Scene(private val kind: Int, initial: Float) {
                 val active = NativeBridge.advance(memory, if (still) 0f else dt / rate,
                     kind, target, phase, still, frame)
                 if (!held) phase = RELEASE
-                if (frame[10] != 0f) revision++
+                if (frame[10] != 0f) {
+                    revision++
+                    refresh()
+                }
             } while (active)
         }
     }

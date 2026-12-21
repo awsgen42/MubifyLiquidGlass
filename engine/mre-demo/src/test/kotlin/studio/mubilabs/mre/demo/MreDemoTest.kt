@@ -28,6 +28,22 @@ class MreDemoTest {
         hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
     )
 
+    @Test fun switchingBackendsPreservesBothControlsOnASoftwareHost() = with(ui) {
+        val render = onNodeWithText("Vulkan rendering")
+        if (!render.isDisplayed()) render.performScrollTo()
+        render.assertIsOn()
+        onAllNodesWithText("Canvas").assertCountEquals(2)
+        render.performClick().assertIsOff()
+        tab("Home").performClick().assertIsSelected()
+        val slider = onNodeWithContentDescription("Intensity")
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(.42f) }
+        render.performClick().assertIsOn()
+        waitForIdle()
+        onAllNodesWithText("Canvas").assertCountEquals(2)
+        tab("Home").assertIsSelected()
+        assertEquals(.42f,slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current,.001f)
+    }
+
     @Test fun swipeAndTapSelectOneTabAtATime() {
         val search = tab("Search").assertIsSelected()
         val profile = tab("Profile").assertIsNotSelected()

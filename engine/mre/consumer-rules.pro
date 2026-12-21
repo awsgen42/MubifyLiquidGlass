@@ -1,1 +1,2 @@
 -keep class studio.mubilabs.mre.NativeBridge { *; }
+-keep class studio.mubilabs.mre.VkBridge { *; }

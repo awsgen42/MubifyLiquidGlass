@@ -1,6 +1,6 @@
-# Mubify Render Engine · Phase 01
+# Mubify Render Engine · Phase 02
 
-This experimental branch adds [MRE and its demo](engine/) as a separate Android build. [Download MRE Lab](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-01/engine/downloads/MRE-Lab-Phase01.apk) · [Stable v0.24 library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+This branch adds an independent [Vulkan engine and demo](engine/) for the navigation bar and slider. [Download MRE Lab](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-02/engine/downloads/MRE-Lab-Phase02.apk) · [Stable v0.24 library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
 ---
 

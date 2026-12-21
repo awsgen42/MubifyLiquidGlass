@@ -28,3 +28,40 @@ dependencies {
     api 'androidx.compose.foundation:foundation:1.7.6'
     api 'androidx.compose.runtime:runtime:1.7.6'
 }
+
+// Produce one shared header for all four ABIs. The APK reads SPIR-V directly
+// from libmre_vk02, so do not also package the shaders as Android assets.
+android.sourceSets.main.shaders.srcDirs = []
+def ndkPath = androidComponents.sdkComponents.ndkDirectory
+def shaderInputs = file('src/main/shaders')
+def shaderOut = layout.buildDirectory.dir('generated/mre')
+def compileMreShaders = tasks.register('compileMreShaders') {
+    inputs.dir(shaderInputs)
+    inputs.property('ndkVersion',android.ndkVersion)
+    outputs.dir(shaderOut)
+    doLast {
+        def root = ndkPath.get().asFile
+        def host = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+        def bin = host.contains('win') ? 'windows-x86_64/glslc.exe' :
+            (host.contains('mac') ? 'darwin-x86_64/glslc' : 'linux-x86_64/glslc')
+        def tool = new File(root, 'shader-tools/' + bin)
+        def dest = shaderOut.get().asFile
+        dest.mkdirs()
+        def header = new StringBuilder('#pragma once\n#include <stdint.h>\n')
+        ['vert','frag'].each { stage ->
+            def raw = new File(dest, "mre." + stage + ".inc")
+            project.exec {
+                commandLine tool, '--target-env=vulkan1.0', '-O', '-mfmt=c',
+                    new File(shaderInputs, 'mre.' + stage), '-o', raw
+            }
+            header.append('static const uint32_t mre' + stage.capitalize() + '[] = ')
+                .append(raw.getText('UTF-8').trim()).append(';\n')
+        }
+        new File(dest, 'mre_shaders.h').setText(header.toString(), 'UTF-8')
+    }
+}
+tasks.configureEach {
+    if (name.startsWith('configureNdkBuild') || name.startsWith('buildNdkBuild') || name == 'preBuild') {
+        dependsOn(compileMreShaders)
+    }
+}

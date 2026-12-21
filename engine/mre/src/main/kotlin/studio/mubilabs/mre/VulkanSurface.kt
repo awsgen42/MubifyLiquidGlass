@@ -1,0 +1,264 @@
+package studio.mubilabs.mre
+
+import android.content.Context
+import android.graphics.SurfaceTexture
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.util.Log
+import android.view.Surface
+import android.view.TextureView
+import android.view.View
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.viewinterop.AndroidView
+
+enum class MreRenderer { Starting, Vulkan, Canvas, Fallback }
+
+internal object VkBridge {
+    val available by lazy {
+        try {
+            System.loadLibrary("mre_vk02")
+            true
+        } catch (error: LinkageError) {
+            Log.w("MRE","Vulkan loader unavailable",error)
+            false
+        }
+    }
+    external fun open(surface: Surface): Long
+    external fun present(handle: Long, params: FloatArray): Boolean
+    external fun close(handle: Long)
+}
+
+// Exact 5 × vec4 layout shared by the fragment shader and the offscreen test.
+internal fun packFrame(p: FloatArray, width: Int, height: Int, density: Float,
+                       kind: Int, dark: Boolean, f: FloatArray) {
+    p[0] = width.toFloat()
+    p[1] = height.toFloat()
+    p[2] = density
+    p[3] = kind.toFloat()
+    f.copyInto(p, 4, 0, 9)
+    p[13] = f[31]
+    p[14] = if (dark) 1f else 0f
+    p[15] = f[19]
+    f.copyInto(p, 16, 22, 26)
+}
+
+/** Each surface has one owner. Coalesce frames instead of building up a gesture
+ * backlog when a swapchain is busy. Never hold the monitor while calling Vulkan.
+ */
+private class RenderWorker(
+    private val texture: SurfaceTexture,
+    private val kind: Int,
+    private val firstSubmission: (RenderWorker) -> Unit,
+    private val failed: (RenderWorker) -> Unit
+) {
+    private val thread = HandlerThread("MRE-VK-$kind").apply { start() }
+    private val worker = Handler(thread.looper)
+    private val lock = Any()
+    private val latest = FloatArray(20)
+    private val active = FloatArray(20)
+    private var queued = false
+    @Volatile private var closing = false
+    private var handle = 0L
+    private var attempted = false
+    private var submitted = false
+    private val draw = Runnable {
+        synchronized(lock) {
+            latest.copyInto(active)
+            queued = false
+        }
+        if (closing) return@Runnable
+        val ok = try {
+            if (!attempted) {
+                attempted = true
+                val surface = Surface(texture)
+                try {
+                    if (surface.isValid) handle = VkBridge.open(surface)
+                } finally {
+                    surface.release()
+                }
+            }
+            handle != 0L && VkBridge.present(handle, active)
+        } catch (e: RuntimeException) {
+            Log.w("MRE","Window lost", e)
+            false
+        } catch (e: LinkageError) {
+            Log.w("MRE","Vulkan entry point unavailable", e)
+            false
+        }
+        if (ok && !closing && !submitted) {
+            submitted = true
+            firstSubmission(this)
+        }
+        if (!ok && !closing) failed(this)
+    }
+
+    fun offer(width: Int, height: Int, density: Float, dark: Boolean, frame: FloatArray) {
+        if (closing || width <= 0 || height <= 0) return
+        synchronized(lock) {
+            packFrame(latest, width, height, density, kind, dark, frame)
+            if (!queued) {
+                queued = true
+                worker.post(draw)
+            }
+        }
+    }
+
+    fun dispose() {
+        if (closing) return
+        closing = true
+        worker.removeCallbacks(draw)
+        worker.post {
+            try {
+                if (handle != 0L) VkBridge.close(handle)
+                handle = 0L
+            } finally {
+                texture.release()
+                thread.quitSafely()
+            }
+        }
+    }
+}
+
+/** TextureView composes the premultiplied Vulkan image between the demo
+ * artwork and the live Compose text. No readback or bitmap upload is needed.
+ */
+private class GlassTexture(context: Context, private val kind: Int, private val scene: Scene,
+                           private val changed: (MreRenderer) -> Unit) :
+    TextureView(context), TextureView.SurfaceTextureListener {
+    private val main = Handler(Looper.getMainLooper())
+    private var worker: RenderWorker? = null
+    private var dark = false
+    private var density = 1f
+    private var submitted = false
+    private var updated = false
+    private var ready = false
+    private var failed = false
+    private val send: (FloatArray) -> Unit = { f -> worker?.offer(width, height, density, dark, f) }
+    private val watchdog = Runnable { if (!ready && isAttachedToWindow) fallback() }
+
+    init {
+        isOpaque = false
+        isClickable = false
+        isFocusable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        surfaceTextureListener = this
+    }
+    fun bind(night: Boolean, d: Float, rtl: Boolean) {
+        scaleX = if (rtl) -1f else 1f
+        if (dark != night || density != d) {
+            dark = night
+            density = d
+            if (worker != null) scene.refresh()
+        }
+    }
+    private fun fallback() {
+        if (failed) return
+        failed = true
+        alpha = 0f
+        main.removeCallbacks(watchdog)
+        changed(MreRenderer.Fallback)
+    }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        main.postDelayed(watchdog, 5000)
+    }
+    override fun onDetachedFromWindow() {
+        main.removeCallbacks(watchdog)
+        super.onDetachedFromWindow()
+    }
+    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+        if (failed) return
+        ready = false
+        changed(MreRenderer.Starting)
+        submitted = false
+        updated = false
+        worker = RenderWorker(st, kind, firstSubmission = { who ->
+            main.post {
+                if (worker === who) {
+                    submitted = true
+                    checkVisible()
+                }
+            }
+        }) { who ->
+            main.post { if (worker === who) fallback() }
+        }
+        scene.presenter = send
+        scene.refresh()
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog,5000)
+    }
+    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+        scene.refresh()
+    }
+    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
+        updated = true
+        checkVisible()
+    }
+    private fun checkVisible() {
+        if (submitted && updated && !ready && !failed && worker != null) {
+            ready = true
+            main.removeCallbacks(watchdog)
+            changed(MreRenderer.Vulkan)
+        }
+    }
+    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+        main.removeCallbacks(watchdog)
+        if (scene.presenter === send) scene.presenter = null
+        val previous = worker
+        worker = null
+        ready = false
+        // Return false only if the worker owns the texture until vkQueuePresent
+        // and swapchain teardown finish. A failed startup can leave it unowned.
+        previous?.dispose()
+        if (!failed) changed(MreRenderer.Starting)
+        return previous == null
+    }
+}
+
+@Composable
+internal fun GlassSurface(scene: Scene, kind: Int, dark: Boolean, preferVulkan: Boolean,
+                          onRenderer: (MreRenderer) -> Unit, modifier: Modifier) {
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val d = LocalDensity.current.density
+    val view = LocalView.current
+    val supported = remember(preferVulkan, view) {
+        preferVulkan && view.isHardwareAccelerated && VkBridge.available
+    }
+    val notify by rememberUpdatedState(onRenderer)
+    var state by remember(scene, supported, preferVulkan) {
+        mutableStateOf(when {
+            supported -> MreRenderer.Starting
+            preferVulkan -> MreRenderer.Fallback
+            else -> MreRenderer.Canvas
+        })
+    }
+    LaunchedEffect(state) { notify(state) }
+    Box(modifier) {
+        if (state != MreRenderer.Vulkan) {
+            Canvas(Modifier.matchParentSize()) {
+                val frame = scene.read()
+                scale(if (rtl) -1f else 1f, 1f, center) {
+                    if (kind == NAV) drawMreNav(frame, dark) else drawMreSlider(frame, dark)
+                }
+            }
+        }
+        if (supported && state != MreRenderer.Fallback) {
+            key(scene) {
+                AndroidView(
+                    factory = { ctx -> GlassTexture(ctx,kind,scene) { state = it } },
+                    modifier = Modifier.matchParentSize(),
+                    update = { it.bind(dark,d,rtl) }
+                )
+            }
+        }
+    }
+}

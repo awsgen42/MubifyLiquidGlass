@@ -1,6 +1,5 @@
 package studio.mubilabs.mre
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -11,8 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -89,26 +86,22 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, change: (Flo
     }
 }
 
-private inline fun DrawScope.logical(rtl: Boolean, body: DrawScope.() -> Unit) {
-    if (rtl) scale(-1f, 1f, center, body) else body()
-}
-
 /** Three fixed touch targets stay still while native geometry drives the glass. */
 @Composable
 fun MreNavigation(
     labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier, dark: Boolean = false, reducedMotion: Boolean = false,
+    preferVulkan: Boolean = true, onRenderer: (MreRenderer) -> Unit = {},
     icon: @Composable (index: Int, ink: Color) -> Unit
 ) {
     require(labels.size == 3 && selectedIndex in labels.indices)
     val scene = rememberScene(NAV, selectedIndex.toFloat(), reducedMotion)
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     fun select(index: Int) {
         scene.input(index.toFloat(), TAP)
         onSelect(index)
     }
     Box(modifier.fillMaxWidth().height(106.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.matchParentSize()) { logical(rtl) { drawMreNav(scene.read(), dark) } }
+        GlassSurface(scene,NAV,dark,preferVulkan,onRenderer,Modifier.matchParentSize())
         Row(Modifier.fillMaxWidth().height(68.dp).selectableGroup()
             .track(scene, NAV, selectedIndex.toFloat()) { onSelect(it.roundToInt()) }
             .padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -149,7 +142,8 @@ fun MreNavigation(
 @Composable
 fun MreSlider(
     value: Float, onValueChange: (Float) -> Unit, label: String,
-    modifier: Modifier = Modifier, dark: Boolean = false, reducedMotion: Boolean = false
+    modifier: Modifier = Modifier, dark: Boolean = false, reducedMotion: Boolean = false,
+    preferVulkan: Boolean = true, onRenderer: (MreRenderer) -> Unit = {}
 ) {
     require(value in 0f..1f)
     val scene = rememberScene(SLIDER, value, reducedMotion)
@@ -162,7 +156,7 @@ fun MreSlider(
         onValueChange(v)
         return true
     }
-    Canvas(modifier.fillMaxWidth().height(72.dp).track(scene, SLIDER, value, onValueChange)
+    Box(modifier.fillMaxWidth().height(72.dp).track(scene, SLIDER, value, onValueChange)
         .semantics {
             contentDescription = label
             progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
@@ -175,6 +169,6 @@ fun MreSlider(
                 else -> false
             }
         }.focusable()) {
-        logical(rtl) { drawMreSlider(scene.read(), dark) }
+        GlassSurface(scene,SLIDER,dark,preferVulkan,onRenderer,Modifier.matchParentSize())
     }
 }
