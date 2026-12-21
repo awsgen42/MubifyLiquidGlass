@@ -1,8 +1,8 @@
-# Mubify Render Engine · Phase 03
+# Mubify Render Engine · Phase 04
 
-[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-03/engine/downloads/MRE-Phase03-APK.zip) · [Source, preview and device test guide](engine/) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-04/engine/downloads/MRE-Phase04-APK.zip) · [Source, previews and guide](engine/) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-By MubiLabs. The experimental Vulkan and Canvas controls share real background pixels for lens refraction. Use **Show grid** to see the bending. Use **Compare Vulkan and Canvas** for matched five-second runs with live window FPS, P95 and individual control update rates.
+By MubiLabs. Pan illustrated scenes or a local photo behind a fixed glass navigation bar and slider. Compare Vulkan and Canvas with matching motion.
 
 ---
 

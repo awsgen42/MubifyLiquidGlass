@@ -45,6 +45,7 @@ class MreDemoTest {
     }
 
     @Test fun gridChangesBothSurfacesAndFallbackNeverInventsAnFpsScore() = with(ui) {
+        onNodeWithText("Patterns").performClick()
         val y = tab("Search").fetchSemanticsNode().boundsInWindow.center.y
         val slider = onNodeWithContentDescription("Intensity")
         val sy = slider.fetchSemanticsNode().boundsInWindow.center.y
@@ -61,6 +62,30 @@ class MreDemoTest {
         onNodeWithText("Both controls need Vulkan. Toggle rendering to retry.").assertExists()
         onAllNodesWithText("— FPS").assertCountEquals(2)
         capture("comparison", sy)
+        Unit
+    }
+
+    @Test fun scrollMovesTheJournalBehindStationaryControls() = with(ui) {
+        val panel = onNodeWithTag("moving-stage")
+        val lens = tab("Search")
+        val slider = onNodeWithContentDescription("Intensity")
+        val region = lens.fetchSemanticsNode().boundsInWindow
+        val sliderBounds = slider.fetchSemanticsNode().boundsInWindow
+        val before = capture("journal",region.center.y)
+        val sliderBefore = capture("scale-before",sliderBounds.center.y)
+        panel.performTouchInput {
+            swipe(Offset(center.x, height*.37f), Offset(center.x, height*.06f), 450)
+        }
+        waitForIdle()
+        val after = capture("scrolled",region.center.y)
+        val sliderAfter = capture("scale-after",sliderBounds.center.y)
+        assertEquals(region, lens.fetchSemanticsNode().boundsInWindow)
+        assertEquals(sliderBounds, slider.fetchSemanticsNode().boundsInWindow)
+        assertTrue(before.indices.count { before[it] != after[it] } > before.size/6)
+        assertTrue(sliderBefore.indices.count { sliderBefore[it] != sliderAfter[it] } > sliderBefore.size/6)
+        lens.assertIsSelected()
+        onNodeWithText("Reduce motion").performClick()
+        onNodeWithText("Auto pan").assertIsNotEnabled()
         Unit
     }
 

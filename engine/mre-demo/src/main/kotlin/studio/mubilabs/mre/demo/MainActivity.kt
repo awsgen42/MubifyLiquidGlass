@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Label(value: String, color: Color, size: Int, weight: FontWeight = FontWeight.Normal,
+internal fun Label(value: String, color: Color, size: Int, weight: FontWeight = FontWeight.Normal,
                   modifier: Modifier = Modifier, spacing: Float = 0f) {
     BasicText(value, modifier, style = TextStyle(color = color, fontSize = size.sp,
         fontWeight = weight, letterSpacing = spacing.sp, lineHeight = (size*1.25f).sp))
@@ -73,17 +73,22 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
     var navBackend by remember { mutableStateOf(MreRenderer.Starting) }
     var sliderBackend by remember { mutableStateOf(MreRenderer.Starting) }
     var grid by rememberSaveable { mutableStateOf(false) }
+    var chosen by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var mode by remember { mutableIntStateOf(0) }
+    var playing by remember { mutableStateOf(false) }
+    var photoError by remember { mutableStateOf<String?>(null) }
+    val pick = rememberPhoto({
+        chosen = it
+        mode = 1
+        playing = false
+        photoError = null
+    }, { photoError = it })
     val counters = remember { ControlCounters() }
     var trial by remember { mutableStateOf<Trial?>(null) }
     val running = trial != null
     val selected = trial?.tab ?: userTab
     val intensity = trial?.value ?: userIntensity
     val vulkan = trial?.vulkan ?: preferGpu
-    // Keep all three palettes resident for repeated tab changes.
-    val art = remember(dark,grid) {
-        if (grid) listOf(opticalGrid(dark,false)) else List(3) { ocean(it,dark) }
-    }
-    val scale = remember(dark,grid) { if (grid) opticalGrid(dark,true) else scaleArt(dark) }
     val page = if (dark) Color(0xFF090F1B) else Color(0xFFF3F6FB)
     val surface = if (dark) Color(0xFF171F30) else Color.White
     val ink = if (dark) Color(0xFFF4F7FF) else textDay
@@ -124,62 +129,92 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         reduced=false
                         preferGpu=true
                         grid=false
+                        mode=0
+                        playing=false
+                        chosen=null
+                        photoError=null
                     }
                     Spacer(Modifier.width(8.dp))
                     RoundAction(if(dark)"day" else "night",
                         if(dark)"Switch to light theme" else "Switch to dark theme",ink,surface,theme)
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(accent,CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Label("PHASE 03",accent,11,FontWeight.Bold,spacing=1.6f)
+                    Label("PHASE 04",accent,11,FontWeight.Bold,spacing=1.6f)
                 }
-                Label("Render Engine",ink,34,FontWeight.Bold,Modifier.padding(top=4.dp),-1.3f)
+                Label("Live glass",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
                 Spacer(Modifier.height(14.dp))
             }
-            MreBackdrop(art[if (grid) 0 else selected],
-                Modifier.fillMaxWidth().clip(radius).border(1.dp, outline.copy(.43f), radius),
-                waveCrop(intensity)) {
-                Column {
-                    Row(Modifier.fillMaxWidth().padding(start=18.dp,end=12.dp,top=7.dp),
-                        verticalAlignment=Alignment.CenterVertically) {
-                        Label("Navigation",ink,18,FontWeight.SemiBold,Modifier.weight(1f),-.45f)
-                        Box(Modifier.heightIn(min=44.dp).clip(CircleShape)
-                            .clickable(enabled=!running,role=Role.Button) { grid = !grid },
-                            contentAlignment=Alignment.Center) {
-                            Label(if(grid) "Show waves" else "Show grid",accent,13,FontWeight.SemiBold,
-                                Modifier.background(surface.copy(.93f),CircleShape)
-                                    .padding(horizontal=14.dp,vertical=7.dp))
-                        }
+            if (!running) {
+                Modes(mode, dark) { next ->
+                    playing = false
+                    photoError = null
+                    if (next == 1) pick() else {
+                        mode = next
+                        chosen = null
                     }
-                    Spacer(Modifier.height(5.dp))
-                    MreNavigation(tabs,selected,{ if (!running) userTab=it }, Modifier.padding(horizontal=12.dp),
-                        dark=dark,reducedMotion=reduced,preferVulkan=vulkan,enabled=!running,
-                        onFrame=counters.navbarFrame, onRenderer={navBackend=it}) { i,color -> Symbol(tabs[i],color,Modifier.size(25.dp)) }
-                    Spacer(Modifier.height(24.dp))
                 }
+                photoError?.let { Label(it,muted,13,modifier=Modifier.padding(vertical=6.dp)) }
+                Spacer(Modifier.height(12.dp))
             }
-            if (!running) Label("Drag the lens to bend the lines beneath it.",muted,13,
-                modifier=Modifier.padding(start=5.dp,top=8.dp,bottom=14.dp))
-            else Spacer(Modifier.height(10.dp))
-            Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)
-                .padding(top=18.dp,bottom=10.dp)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Label(if(grid) "Grid intensity" else "Wave intensity",ink,17,FontWeight.SemiBold,Modifier.weight(1f),-.25f)
-                    Label("${(intensity*100).roundToInt()}%",accent,15,FontWeight.SemiBold,
-                        Modifier.background(wash,CircleShape).padding(horizontal=12.dp,vertical=6.dp))
+            if (mode == 2) {
+                // Keep all three palettes resident for repeated tab changes.
+                val art = remember(dark,grid) {
+                    if (grid) listOf(opticalGrid(dark,false)) else List(3) { ocean(it,dark) }
                 }
-                MreBackdrop(scale, Modifier.padding(horizontal=10.dp,vertical=6.dp).fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp)), if (grid) waveCrop(intensity)
-                    else androidx.compose.ui.geometry.Rect(0f,0f,1f,1f)) {
-                    MreSlider(intensity,{ if (!running) userIntensity=it },"Intensity",
-                        dark=dark,reducedMotion=reduced,preferVulkan=vulkan,enabled=!running,
-                        onFrame=counters.sliderFrame, onRenderer={sliderBackend=it})
+                val scale = remember(dark,grid) { if (grid) opticalGrid(dark,true) else scaleArt(dark) }
+                MreBackdrop(art[if (grid) 0 else selected],
+                    Modifier.fillMaxWidth().clip(radius).border(1.dp, outline.copy(.43f), radius),
+                    waveCrop(intensity)) {
+                    Column {
+                        Row(Modifier.fillMaxWidth().padding(start=18.dp,end=12.dp,top=7.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Label("Navigation",ink,18,FontWeight.SemiBold,Modifier.weight(1f),-.45f)
+                            Box(Modifier.heightIn(min=44.dp).clip(CircleShape)
+                                .clickable(enabled=!running,role=Role.Button) { grid = !grid },
+                                contentAlignment=Alignment.Center) {
+                                Label(if(grid) "Show waves" else "Show grid",accent,13,FontWeight.SemiBold,
+                                    Modifier.background(surface.copy(.93f),CircleShape)
+                                        .padding(horizontal=14.dp,vertical=7.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        MreNavigation(tabs,selected,{ if (!running) userTab=it }, Modifier.padding(horizontal=12.dp),
+                            dark=dark,reducedMotion=reduced,preferVulkan=vulkan,enabled=!running,
+                            onFrame=counters.navbarFrame, onRenderer={navBackend=it}) { i,color -> Symbol(tabs[i],color,Modifier.size(25.dp)) }
+                        Spacer(Modifier.height(24.dp))
+                    }
                 }
-                if (!running) {
-                    Box(Modifier.padding(horizontal=20.dp).fillMaxWidth().height(1.dp).background(outline))
-                    Row(Modifier.fillMaxWidth().toggleable(value=reduced,role=Role.Switch,onValueChange={reduced=it})
+                if (!running) Label("Drag the lens to bend the lines beneath it.",muted,13,
+                    modifier=Modifier.padding(start=5.dp,top=8.dp,bottom=14.dp))
+                else Spacer(Modifier.height(10.dp))
+                Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)
+                    .padding(top=18.dp,bottom=10.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal=20.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Label(if(grid) "Grid intensity" else "Wave intensity",ink,17,FontWeight.SemiBold,Modifier.weight(1f),-.25f)
+                        Label("${(intensity*100).roundToInt()}%",accent,15,FontWeight.SemiBold,
+                            Modifier.background(wash,CircleShape).padding(horizontal=12.dp,vertical=6.dp))
+                    }
+                    MreBackdrop(scale, Modifier.padding(horizontal=10.dp,vertical=6.dp).fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp)), if (grid) waveCrop(intensity)
+                        else androidx.compose.ui.geometry.Rect(0f,0f,1f,1f)) {
+                        MreSlider(intensity,{ if (!running) userIntensity=it },"Intensity",
+                            dark=dark,reducedMotion=reduced,preferVulkan=vulkan,enabled=!running,
+                            onFrame=counters.sliderFrame, onRenderer={sliderBackend=it})
+                    }
+                }
+            } else {
+                val bitmap = chosen ?: remember(dark) { journal(dark) }
+                LiveStage(bitmap, mode==1, dark, reduced, playing, { playing=it },
+                    selected,intensity,vulkan,running,counters,
+                    { if (!running) userTab=it },{ if (!running) userIntensity=it },
+                    { navBackend=it },{ sliderBackend=it })
+            }
+            if (!running) {
+                Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)) {
+                    Row(Modifier.fillMaxWidth().toggleable(value=reduced,role=Role.Switch,onValueChange={reduced=it; if (it) playing=false})
                         .padding(horizontal=20.dp).heightIn(min=58.dp),verticalAlignment=Alignment.CenterVertically) {
                         Symbol("motion",accent,Modifier.size(20.dp))
                         Spacer(Modifier.width(10.dp))
