@@ -9,11 +9,11 @@ android {
     ndkVersion '27.3.13750724'
     defaultConfig {
         applicationId 'studio.mubilabs.mre.demo'
-        applicationIdSuffix '.v2phase04'
+        applicationIdSuffix '.v2phase05'
         minSdk 26
         targetSdk 35
-        versionCode 204
-        versionName '2.0.0-phase04'
+        versionCode 205
+        versionName '2.0.0-phase05'
     }
     buildFeatures { compose true }
     compileOptions {

@@ -1,8 +1,8 @@
-# MubifyLiquidGlass V2 · Phase 04
+# MubifyLiquidGlass V2 · Phase 05
 
-**[Glass controls demo and build guide](engine/)** · [Segmented control](engine/mre/src/main/kotlin/studio/mubilabs/mre/MreSegmentedControl.kt) · [Stepper](engine/mre/src/main/kotlin/studio/mubilabs/mre/MreStepper.kt) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+**[Glass menus and build guide](engine/)** · [Menu API](engine/mre/src/main/kotlin/studio/mubilabs/mre/MreMenus.kt) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-Open **Controls** in **MRE V2 Lab 04**. Pick a time of day, zoom in on the lake, add or remove ridges and switch on the grid. **Patterns** still offers two to five navigation tabs. The instructions below cover the separate stable library.
+In **MRE V2 Lab 05**, open **Menus** and hold the lake illustration to bring up scene actions. Use the light selector to compare the same view at three times of day. The info button opens a popover with live view options. Switch to **Controls** for the previous demo. The installation guide below covers the stable library.
 
 ---
 

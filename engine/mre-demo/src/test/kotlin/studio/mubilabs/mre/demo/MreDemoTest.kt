@@ -39,6 +39,7 @@ class MreDemoTest {
     )
 
     @Test fun controlsEditTheSceneAndResetTogether() = with(ui) {
+        tab("Controls").performClick()
         tab("Controls").assertIsSelected()
         tab("Dawn").assertIsSelected()
         val zoom = onNodeWithContentDescription("Scene zoom")
@@ -69,6 +70,7 @@ class MreDemoTest {
     }
 
     @Test fun stepperClampsAndDisablesTheCorrectEnd() = with(ui) {
+        tab("Controls").performClick()
         val plus = onNodeWithContentDescription("Increase Ridges")
         val minus = onNodeWithContentDescription("Decrease Ridges")
         val count = onNodeWithContentDescription("Ridges")
@@ -82,6 +84,7 @@ class MreDemoTest {
     }
 
     @Test fun stepperHoldRepeatsWithoutAnExtraTapOnRelease() = with(ui) {
+        tab("Controls").performClick()
         val plus = onNodeWithContentDescription("Increase Ridges")
         val count = onNodeWithContentDescription("Ridges")
         fun current() = count.fetchSemanticsNode().config[SemanticsProperties.StateDescription].toInt()
@@ -101,6 +104,7 @@ class MreDemoTest {
     }
 
     @Test fun segmentsPreviewCancelAndCommitWithOneGesture() = with(ui) {
+        tab("Controls").performClick()
         val first = tab("Dawn")
         val end = tab("Dusk")
         val delta = end.fetchSemanticsNode().boundsInRoot.center -
@@ -114,6 +118,7 @@ class MreDemoTest {
     }
 
     @Test fun discreteSliderRollsBackAndSnapsToTenth() = with(ui) {
+        tab("Controls").performClick()
         val zoom = onNodeWithContentDescription("Scene zoom")
         fun current() = zoom.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
         zoom.performTouchInput { down(center); moveBy(Offset(100f,0f)); cancel() }

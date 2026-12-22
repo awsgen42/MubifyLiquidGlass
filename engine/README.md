@@ -1,6 +1,41 @@
-# Mubify Render Engine V2 · Phase 04
+# Mubify Render Engine V2 · Phase 05
 
-MRE V2 Lab 04 by MubiLabs is a development build for Android 8 and later. Its application ID is `studio.mubilabs.mre.demo.v2phase04`. It installs alongside V2 Phase 03. The older APK in the downloads directory belongs to Phase 07 of the previous series.
+MRE V2 Lab 05 by MubiLabs is an Android 8+ development build. Its application ID is `studio.mubilabs.mre.demo.v2phase05`. You can keep Phase 04 installed. The APK in the repository's downloads directory belongs to Phase 07 of the older series.
+
+## Glass menus
+
+| Try in the lake demo | Expected response |
+| --- | --- |
+| Tap the light selector | A checked dropdown opens. Choose Dawn, Day or Dusk to replace the shared artwork. |
+| Hold the illustration or tap the three dots | The context menu opens near the press or overflow button. Mark a favorite, toggle grid lines, change the light or reset the scene. |
+| Tap the info button | Toggle the title and crop in the popover. Done, Back or a tap outside closes the panel. Changes apply immediately. |
+| Toggle Reduce motion | Menus open and close without the scale and fade transition. |
+| Change the optics preset | Reopen a menu to inspect refraction at its edges and magnification inside. |
+
+The scene changes are local to the demo. The favorite applies to this illustration across all light choices. Choose Reset scene in the context menu to clear it.
+
+### Add a dropdown
+
+Use the [menu components](mre/src/main/kotlin/studio/mubilabs/mre/MreMenus.kt) inside the same box as their trigger. The owner provides the expanded state and updates the selected index. Menu actions request dismissal before dispatching the selected index.
+
+```kotlin
+val choices = remember { listOf(MreMenuItem("Dawn"), MreMenuItem("Day"), MreMenuItem("Dusk")) }
+var light by rememberSaveable { mutableIntStateOf(0) }
+var open by remember { mutableStateOf(false) }
+Box {
+    MreButton(choices[light].label, onClick = { open = true })
+    MreDropdownMenu(
+        expanded = open, onDismissRequest = { open = false },
+        items = choices, selectedIndex = light, onSelect = { light = it }
+    )
+}
+```
+
+For `MreContextMenu`, pass the press point as a physical pixel `IntOffset` relative to its parent. The [position provider](mre/src/main/kotlin/studio/mubilabs/mre/MenuPosition.kt) follows the layout direction, prefers space below the trigger and flips above when necessary. `MrePopover` accepts custom column content. Set `preferAbove = true` to open over the artwork when the trigger sits at the bottom of the scene. The panel still moves below if there is insufficient space above. See [MenuStudio](mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/MenuStudio.kt) for long press, accessible overflow and live controls.
+
+### Rendering scope
+
+The menus use a focusable Compose Popup and a [Canvas material](mre/src/main/kotlin/studio/mubilabs/mre/MenuGlass.kt). Inside `MreBackdrop`, the panel maps its window position onto the supplied bitmap and viewport. It uses a small cached diffusion buffer and refractive mesh. Text, other views and other windows are excluded from sampling. Outside the shared viewport, a nearly opaque tint keeps the underlying controls from showing through the menu. The existing Vulkan controls remain accessible through the other demos. The offscreen Vulkan tests cover those controls, while the new popup interactions run in Android JVM tests.
 
 ## Glass controls
 

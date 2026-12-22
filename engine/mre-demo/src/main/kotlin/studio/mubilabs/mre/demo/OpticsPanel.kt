@@ -160,3 +160,27 @@ private fun GainSlider(name: String, amount: Float, accent: Color, track: Color,
         drawCircle(Color.White,8.dp.toPx(),knob)
     }
 }
+
+// Popup panels use magnification and edge refraction. Hide the thumb-only controls.
+@Composable
+internal fun MenuOptics(settings: MreOptics, dark: Boolean, change: (MreOptics) -> Unit) {
+    val accent = if (dark) Color(0xFF91CAFF) else Color(0xFF095DD2)
+    val ink = if (dark) Color(0xFFF4F7FF) else Color(0xFF101A30)
+    val line = if (dark) Color(0xFF344056) else Color(0xFFE0E8F2)
+    val plate = if (dark) Color(0xFF171F30) else Color.White
+    val shape = RoundedCornerShape(24.dp)
+    Row(Modifier.fillMaxWidth().background(plate,shape).border(1.dp,line,shape)
+        .padding(horizontal=14.dp,vertical=8.dp).selectableGroup(),verticalAlignment=Alignment.CenterVertically) {
+        Label("Optics",ink,16,FontWeight.SemiBold,Modifier.weight(1f))
+        presets.forEach { (title,preset) ->
+            val active = settings == preset
+            Box(Modifier.height(48.dp).clip(CircleShape)
+                .selectable(active,role=Role.RadioButton) { change(preset) },
+                contentAlignment=Alignment.Center) {
+                Label(title, if(active) accent else ink,12,FontWeight.SemiBold,
+                    Modifier.background(if(active) accent.copy(.11f) else Color.Transparent,CircleShape)
+                        .padding(horizontal=9.dp,vertical=7.dp))
+            }
+        }
+    }
+}
