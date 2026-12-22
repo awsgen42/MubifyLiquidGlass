@@ -85,12 +85,13 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
     const bool nav = kind == Navigation;
     const bool toggle = kind == Switch;
     const bool button = kind == Button;
-    if (!nav && !toggle && !button) kind = Slider;
+    const bool menu = kind == Menu;
+    if (kind < Navigation || kind > Menu) kind = Slider;
     if (kind_ != kind) {
         kind_ = kind;
         phase_ = Release;
         pulse_ = coast_ = 0.f;
-        flow_.gain = nav ? .095f : (toggle || button ? .12f : .18f);
+        flow_.gain = menu ? .10f : nav ? .095f : (toggle || button ? .12f : .18f);
         flow_.clear();
         const float seed = toggle ? (seedValue_ >= .5f ? 1.f : 0.f) : seedValue_;
         position_.snap(nav ? seedTab_ : (button ? .5f : seed));
@@ -99,16 +100,18 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
         first_ = true;
     }
     if (phase < Release || phase > Cancel) phase = Cancel;
-    const bool held = phase == Drag;
+    const bool held = phase == Drag && !menu;
     const float end = nav ? 2.f : 1.f;
     target = clamp(target, 0.f, end);
     // Quantize the destination only. Position and velocity carry through
     // when a switch crosses halfway, reverses direction or leaves the finger.
     if (nav && !held) target = static_cast<float>(static_cast<int>(target + .5f));
-    if (toggle && !held) target = target >= .5f ? 1.f : 0.f;
+    if ((toggle && !held) || menu) target = target >= .5f ? 1.f : 0.f;
     if (button && (!held || reduced)) target = .5f;
 
-    if (phase == Cancel || reduced || held) {
+    // For menus the changing aperture itself drives the optics. An extra tap
+    // pulse would outlive the morph and flash on a quick reversal.
+    if (menu || phase == Cancel || reduced || held) {
         pulse_ = coast_ = 0.f;
     } else if (phase == Tap && (phase_ != Tap || target != lastTarget_)) {
         // A pulse survives the input event. A subsequent tap retargets it
@@ -131,8 +134,9 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
 
     // Discard time spent suspended. There is no catch-up loop after resume.
     float time = clamp(dtSeconds, 0.f, .1f);
-    const float follow = held ? (nav ? 75.f : 94.f) : (nav ? 23.f : (toggle ? 31.f : 34.f));
-    const float damping = held ? 1.f : (toggle ? .94f : .86f);
+    const float follow = menu ? 26.f :
+        held ? (nav ? 75.f : 94.f) : (nav ? 23.f : (toggle ? 31.f : 34.f));
+    const float damping = menu ? .93f : held ? 1.f : (toggle ? .94f : .86f);
     while (time > 0.f) {
         constexpr float maxStep = 1.f / 240.f;
         float h = time < maxStep ? time : maxStep;
@@ -177,9 +181,11 @@ void Engine::emit(float* out, bool reduced) noexcept {
     const bool nav = kind_ == Navigation;
     const bool toggle = kind_ == Switch;
     const bool button = kind_ == Button;
+    const bool menu = kind_ == Menu;
     const float distance = position_.x;
-    const float expansion = unit(expansion_.x);
     const float lateral = flow_.speed(position_.v);
+    const float load = .25f * absf(lateral) + .75f * flow_.strain;
+    const float expansion = menu ? load : unit(expansion_.x);
     // An on-axis press still moves the rim. Let the growing and shrinking
     // aperture steer the split, without tilting the highlight or moving
     // the lens sideways. Ignore spring overshoot beyond the size limits.
@@ -187,16 +193,15 @@ void Engine::emit(float* out, bool reduced) noexcept {
         .055f * expansion_.v : 0.f;
     const float speed = clamp(lateral + radial, -1.f, 1.f);
     const float travel = absf(speed);
-    const float load = .25f * absf(lateral) + .75f * flow_.strain;
     const float baseLift = unit(lift_.x);
-    const float lift = baseLift + .42f * load * baseLift * (1.f - baseLift);
+    const float lift = menu ? load : baseLift + .42f * load * baseLift * (1.f - baseLift);
     const float shear = (.25f * lateral + .75f * flow_.direction) * lift;
     const float strain = load * lift;
     // A circular icon and a pill share one isotropic pressure response.
     // Leave headroom for the 1.5x stretch setting in compact surfaces.
-    const float sx = button ? 1.f + .11f * expansion :
+    const float sx = menu ? 1.f + .028f * load : button ? 1.f + .11f * expansion :
         1.f + expansion * (nav ? .25f : (toggle ? .13f : .14f)) + .068f * strain;
-    const float sy = button ? sx :
+    const float sy = menu ? 1.f + .020f * load : button ? sx :
         1.f + expansion * (nav ? .30f : (toggle ? .175f : .20f)) - .032f * strain * expansion;
     const float depth = nav ? (.025f * expansion + .022f * strain) : 0.f;
     const float refraction = unit(.54f + .32f * lift + .14f * strain);
@@ -205,7 +210,7 @@ void Engine::emit(float* out, bool reduced) noexcept {
     const float split = reduced ? 0.f :
         unit(lift * travel * (1.48f - .48f * travel) * unit(travel * 20.f));
     const float center = nav ? (distance + .5f) / 3.f : distance;
-    const float fill = nav || button ? 0.f : distance;
+    const float fill = nav || button || menu ? 0.f : distance;
 
     // Resolve the retained tree in paint order. The ink is fixed to the rail
     // for navigation and follows the lens for the slider's highlight.

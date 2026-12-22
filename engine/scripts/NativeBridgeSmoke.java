@@ -14,7 +14,7 @@ final class NativeBridge {
 
 public final class NativeBridgeSmoke {
     private static final NativeBridge jni = new NativeBridge();
-    private static final int NAV = 0, SLIDER = 1, SWITCH = 2, BUTTON = 3;
+    private static final int NAV = 0, SLIDER = 1, SWITCH = 2, BUTTON = 3, MENU = 4;
     private static final int RELEASE = 0, HOLD = 1, TAP = 2, CANCEL = 3;
     private static final float[] frame = new float[32];
 
@@ -59,11 +59,13 @@ public final class NativeBridgeSmoke {
         ByteBuffer slider = ByteBuffer.allocateDirect(size);
         ByteBuffer toggle = ByteBuffer.allocateDirect(size);
         ByteBuffer button = ByteBuffer.allocateDirect(size);
+        ByteBuffer menu = ByteBuffer.allocateDirect(size);
         jni.initialize(nav, 1, .65f);
         jni.initialize(slider, 0, .65f);
         jni.initialize(toggle, 0, 0f);
         jni.initialize(button, 0, .87f);
-        rejected(() -> jni.advance(button, 0f, 4, 1f, RELEASE, false, frame));
+        jni.initialize(menu, 0, 0f);
+        rejected(() -> jni.advance(button, 0f, MENU + 1, 1f, RELEASE, false, frame));
         rejected(() -> jni.advance(toggle, 0f, SWITCH, 1f, 4, false, frame));
         rejected(() -> jni.advance(nav, 0f, NAV, 1f, RELEASE, false, new float[31]));
         rejected(() -> jni.advance(nav, 0f, NAV, 1f, RELEASE, false, null));
@@ -97,6 +99,15 @@ public final class NativeBridgeSmoke {
         check(frame[24] == 1f && frame[31] == 0f, "Cancelled button did not return");
         check(!jni.advance(button, 0f, BUTTON, .15f, HOLD, true, frame) &&
             frame[0] == .5f && frame[8] == 0f && frame[24] == 1f, "Reduced button still moving");
+        check(step(menu, MENU, 1f, TAP) && frame[0] > 0f && frame[0] < 1f &&
+            frame[24] > 1f && frame[3] > 0f && frame[31] > 0f, "Menu did not open");
+        settle(menu, MENU, 1f, RELEASE);
+        check(frame[24] == 1f && frame[25] == 1f && frame[8] == 0f, "Open menu still moving");
+        check(step(menu, MENU, 0f, TAP) && frame[3] < 0f && frame[8] > 0f &&
+            frame[25] > 1f && frame[31] < 0f, "Menu did not close");
+        settle(menu, MENU, 0f, RELEASE);
+        check(!jni.advance(menu, 0f, MENU, 1f, TAP, true, frame) && frame[0] == 1f &&
+            frame[8] == 0f && frame[24] == 1f && frame[31] == 0f, "Reduced menu still moving");
         System.out.println("PASS NativeBridge JNI smoke (" + size + " bytes per engine)");
     }
 }

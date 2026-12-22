@@ -54,52 +54,43 @@ class WindowSamplesTest {
             trialBackend(MreRenderer.Canvas, MreRenderer.Canvas, MreRenderer.Vulkan))
     }
 
-    @Test fun buttonComparisonRequiresFreshReportsFromBothButtonsOnly() {
-        val counters = ControlCounters()
+    @Test fun buttonComparisonRequiresFreshButtonIconAndMenuReports() {
         val window = Reading(60.0, 300, 16.7, 0)
-        val mode = MreRenderer.Vulkan
-        repeat(4) { counters.sliderFrame(mode) }
-        val start = System.nanoTime()
-        repeat(4) {
-            counters.navbarFrame(mode)
-            counters.sliderFrame(MreRenderer.Canvas)
-        }
-        fun read(backend: MreRenderer) =
-            counters.measured(window, backend, start, System.nanoTime() + 1L, buttons = true)
-        assertNull(read(mode))
-        assertNull(read(MreRenderer.Canvas))
-        repeat(4) { counters.sliderFrame(mode) }
-        val result = checkNotNull(read(mode))
-        assertNotNull(result.navbarHz)
-        assertNotNull(result.sliderHz)
-        assertNull(result.switchHz)
-        assertNull(counters.measured(window, mode, start, System.nanoTime() + 1L))
-        repeat(4) {
-            counters.switchFrame(mode)
-            counters.navbarFrame(MreRenderer.Fallback)
-            counters.sliderFrame(MreRenderer.Fallback)
-        }
-        assertNull(read(MreRenderer.Fallback))
-        assertNull(checkNotNull(read(mode)).switchHz)
-    }
-
-    @Test fun buttonsIgnoreInactiveSwitchButRejectMixedOrFallbackBackends() {
         for (mode in listOf(MreRenderer.Canvas, MreRenderer.Vulkan)) {
-            for (inactive in MreRenderer.values()) {
-                assertEquals(mode, trialBackend(mode, mode, inactive, buttons = true))
-                assertEquals(MreRenderer.Starting,
-                    trialBackend(mode, MreRenderer.Starting, inactive, buttons = true))
-                assertEquals(MreRenderer.Fallback,
-                    trialBackend(MreRenderer.Fallback, mode, inactive, buttons = true))
-                assertEquals(MreRenderer.Fallback,
-                    trialBackend(mode, MreRenderer.Fallback, inactive, buttons = true))
+            val counters = ControlCounters()
+            val streams = listOf(counters.navbarFrame, counters.sliderFrame, counters.switchFrame)
+            for (missing in streams.indices) {
+                repeat(4) { streams[missing](mode) } // Warmup cannot fill a gap in the trial.
+                val start = System.nanoTime()
+                fun read(backend: MreRenderer) =
+                    counters.measured(window, backend, start, System.nanoTime() + 1L)
+                for ((i, report) in streams.withIndex()) {
+                    repeat(4) { report(MreRenderer.Fallback) }
+                    if (i != missing) repeat(4) { report(mode) }
+                }
+                assertNull(read(mode))
+                assertNull(read(MreRenderer.Fallback))
+                repeat(4) { streams[missing](mode) }
+                val result = checkNotNull(read(mode))
+                assertNotNull(result.navbarHz)
+                assertNotNull(result.sliderHz)
+                assertNotNull(result.switchHz)
             }
         }
-        assertEquals(MreRenderer.Starting, trialBackend(MreRenderer.Vulkan,
-            MreRenderer.Canvas, MreRenderer.Fallback, buttons = true))
     }
 
-    @Test fun switchAlternatesEveryHalfSecondOnBothBackends() {
+    @Test fun anyFallbackOverridesAStartingOrMixedBackend() {
+        for (a in MreRenderer.values()) {
+            for (b in MreRenderer.values()) {
+                val fallback = MreRenderer.Fallback
+                assertEquals(fallback, trialBackend(fallback, a, b))
+                assertEquals(fallback, trialBackend(a, fallback, b))
+                assertEquals(fallback, trialBackend(a, b, fallback))
+            }
+        }
+    }
+
+    @Test fun switchAndMenuAlternateEveryHalfSecondOnBothBackends() {
         for (step in 0L..9L) {
             val start = step * 500_000_000L
             for (elapsed in listOf(start, start + 499_999_999L)) {

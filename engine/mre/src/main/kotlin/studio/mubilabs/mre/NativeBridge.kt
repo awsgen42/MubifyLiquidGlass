@@ -23,6 +23,7 @@ internal const val NAV = 0
 internal const val SLIDER = 1
 internal const val SWITCH = 2
 internal const val BUTTON = 3
+internal const val MENU = 4
 internal const val RELEASE = 0
 internal const val HOLD = 1
 internal const val TAP = 2

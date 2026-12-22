@@ -1,6 +1,13 @@
 package studio.mubilabs.mre.demo
 
 import androidx.compose.foundation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
@@ -66,11 +73,18 @@ private fun TrialPress(source: MutableInteractionSource, pressed: Boolean, x: In
 @Composable
 internal fun Actions(
     index: Int, favorites: Int, next: () -> Unit, favorite: () -> Unit,
+    previous: () -> Unit, theme: () -> Unit, menuOpen: Boolean, changeMenu: (Boolean) -> Unit,
+    positioned: (LayoutCoordinates) -> Unit,
     dark: Boolean, reduced: Boolean, vulkan: Boolean, trial: Trial?,
-    counters: ControlCounters, buttonMode: (MreRenderer) -> Unit, iconMode: (MreRenderer) -> Unit
+    counters: ControlCounters, buttonMode: (MreRenderer) -> Unit, iconMode: (MreRenderer) -> Unit,
+    menuMode: (MreRenderer) -> Unit
 ) {
     val images = remember { Array(titles.size) { panorama(it) } }
     val saved = (favorites and (1 shl index)) != 0
+    val expanded = trial?.checked ?: menuOpen
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val titleOpacity by animateFloatAsState(if (expanded) 0f else 1f,
+        tween(if (reduced) 0 else 120), label="Scene title")
     val pill = remember { MutableInteractionSource() }
     val heart = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(28.dp)
@@ -81,10 +95,10 @@ internal fun Actions(
             while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
         }
     }
-    MreScrollingBackdrop(images[index], Modifier.fillMaxWidth().heightIn(min=240.dp,max=355.dp)
-        .aspectRatio(1.20f).clip(shape).testTag("postcard").then(guard),zoom=1.06f,
+    MreScrollingBackdrop(images[index], Modifier.fillMaxWidth().heightIn(min=264.dp,max=355.dp)
+        .aspectRatio(1.20f).clip(shape).onGloballyPositioned(positioned).testTag("postcard").then(guard),zoom=1.06f,
         sweep=trial?.value) {
-        Column(Modifier.align(Alignment.TopStart).padding(start=24.dp, top=22.dp)) {
+        Column(Modifier.align(Alignment.TopStart).graphicsLayer { alpha = titleOpacity }.padding(start=24.dp, top=22.dp)) {
             Label("0${index+1}   /   03",Color.White.copy(.95f),11,FontWeight.Bold,spacing=1.25f)
             Label(titles[index],Color.White,29,FontWeight.Bold,spacing=-.8f)
         }
@@ -98,13 +112,25 @@ internal fun Actions(
                 preferVulkan=vulkan, interactionSource=heart,onFrame=counters.sliderFrame,
                 onRenderer=iconMode) { Heart(saved,it) }
         }
+        MreContextMenu(
+            expanded, changeMenu, listOf(
+                MreMenuItem(if (saved) "Unsave scene" else "Save scene",
+                    icon={ Heart(saved,it) }, onClick=favorite),
+                MreMenuItem("Previous scene", icon={ color ->
+                    Box(Modifier.graphicsLayer { scaleX = if (rtl) 1f else -1f }) { Arrow(color) }
+                }, onClick=previous),
+                MreMenuItem(if (dark) "Light theme" else "Dark theme",
+                    icon={ Symbol(if (dark) "day" else "night",it,Modifier.size(20.dp)) }, onClick=theme)
+            ), modifier=Modifier.padding(8.dp), enabled=trial==null, dark=dark, reducedMotion=reduced,
+            preferVulkan=vulkan, onFrame=counters.switchFrame, onRenderer=menuMode
+        )
     }
     TrialPress(pill,trial?.checked==true,54)
     TrialPress(heart,trial?.checked==false,30)
     if (trial==null) {
         Row(Modifier.fillMaxWidth().padding(horizontal=5.dp).heightIn(min=54.dp),
             verticalAlignment=Alignment.CenterVertically) {
-            Label("Hold a button to lift the glass.",mute,13,modifier=Modifier.weight(1f))
+            Label("Hold ••• and slide to choose.",mute,13,modifier=Modifier.weight(1f))
             Spacer(Modifier.width(6.dp))
             Label("${favorites.countOneBits()} saved",accent,13,FontWeight.SemiBold)
         }

@@ -4,6 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -120,7 +125,34 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
             testing = false
         }
     }
-    Box(Modifier.fillMaxSize().background(page).safeDrawingPadding(), contentAlignment=Alignment.TopCenter) {
+    var menuOpen by remember(mode,running) { mutableStateOf(false) }
+    val menuVisible by rememberUpdatedState(menuOpen)
+    val dismiss by rememberUpdatedState({ menuOpen = false })
+    var host by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var stage by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    BackHandler(enabled=menuOpen) { menuOpen = false }
+    Box(Modifier.fillMaxSize().background(page).onGloballyPositioned { host = it }
+        .pointerInput(Unit) {
+            // Outside the artwork, close on down and swallow the dismissal
+            // gesture so it cannot also reset the demo or launch a picker.
+            awaitPointerEventScope {
+                var blocking = false
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val down = event.changes.firstOrNull { it.pressed && !it.previousPressed }
+                    if (!blocking && menuVisible && down != null) {
+                        val card = stage?.takeIf { it.isAttached }
+                        val bounds = if (card != null) host?.localBoundingBoxOf(card) else null
+                        if (bounds?.contains(down.position) != true) {
+                            dismiss()
+                            blocking = true
+                        }
+                    }
+                    if (blocking) event.changes.forEach { it.consume() }
+                    if (event.changes.none { it.pressed }) blocking = false
+                }
+            }
+        }.safeDrawingPadding(), contentAlignment=Alignment.TopCenter) {
         Column(Modifier.widthIn(max=540.dp).fillMaxWidth().verticalScroll(scroll)
             .padding(horizontal=18.dp, vertical=16.dp)) {
             if (!running) {
@@ -154,9 +186,9 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(accent,CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Label("PHASE 07",accent,11,FontWeight.Bold,spacing=1.6f)
+                    Label("PHASE 08",accent,11,FontWeight.Bold,spacing=1.6f)
                 }
-                Label(if(buttons) "Glass buttons" else "Glass in motion",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
+                Label(if(buttons) "Glass actions" else "Glass in motion",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
                 Spacer(Modifier.height(14.dp))
             }
             if (!running) {
@@ -176,8 +208,10 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                     Actions(cardIndex,favorites,
                         { cardIndex = (cardIndex + 1) % titles.size },
                         { favorites = favorites xor (1 shl cardIndex) },
+                        { cardIndex = (cardIndex + titles.size - 1) % titles.size }, theme,
+                        menuOpen, { menuOpen = it }, { stage = it },
                         dark,reduced,vulkan,trial,counters,
-                        { navBackend=it }, { sliderBackend=it })
+                        { navBackend=it }, { sliderBackend=it }, { switchBackend=it })
                 } else if (mode == 2) {
                     // Keep all three palettes resident for repeated tab changes.
                     val art = remember(dark,grid) {
@@ -253,9 +287,9 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         Row(Modifier.fillMaxWidth().padding(end=12.dp,top=2.dp)) {
                             Backend(if (buttons) "Button" else "Navbar",navBackend,muted,accent,Modifier.weight(1f))
                             Backend(if (buttons) "Icon" else "Slider",sliderBackend,muted,accent,Modifier.weight(1f))
-                            if (!buttons) Backend("Switch",switchBackend,muted,accent,Modifier.weight(1f))
+                            Backend(if (buttons) "Menu" else "Switch",switchBackend,muted,accent,Modifier.weight(1f))
                         }
-                        if (vulkan && trialBackend(navBackend,sliderBackend,switchBackend,buttons) == MreRenderer.Fallback) {
+                        if (vulkan && trialBackend(navBackend,sliderBackend,switchBackend) == MreRenderer.Fallback) {
                             Label("Vulkan unavailable. Canvas is handling the affected controls.",muted,12,
                                 modifier=Modifier.padding(end=12.dp,top=10.dp))
                         }

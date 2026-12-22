@@ -1,14 +1,42 @@
-# Mubify Render Engine · Phase 07
+# Mubify Render Engine · Phase 08
 
-**[Download MRE Lab 0.7.0 ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-07/engine/downloads/MRE-Phase07-APK.zip)** · [Checksums](downloads/SHA256SUMS) · [Phase 06](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-06/engine) · [Stable library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+**[Download MRE Lab 0.8.0 ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-08/engine/downloads/MRE-Phase08-APK.zip)** · [Checksums](downloads/SHA256SUMS) · [Phase 07](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-07/engine) · [Stable library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-By MubiLabs. This experimental Android 8+ demo runs independently of the stable v0.24 library and its Maven artifacts. Extract the ZIP and install the development-signed APK. **MRE Lab 07** uses `studio.mubilabs.mre.demo.phase07` and a new debug signing certificate. It installs alongside Phase 06 and keeps its own data.
+By MubiLabs. Extract the ZIP and install **MRE-Lab-Phase08.apk** on Android 8 or later. This experimental build uses a different development certificate and the package `studio.mubilabs.mre.demo.phase08`. It installs alongside Phase 07 and keeps separate data. The stable v0.24 library and its Maven artifacts remain independent of this branch.
+
+## Glass context menu
+
+Open **Actions**. Tap the three dots, or hold them until the menu opens and slide to a row. Lift your finger to save the scene, go back one scene or change the theme. Releasing without sliding leaves the menu open. Tap outside it or press Back to dismiss.
+
+<img width="265" src="previews/phase08-actions.png" alt="Closed menu over Blue hour"> <img width="265" src="previews/phase08-menu.png" alt="Drag selection on the Previous scene action"> <img width="265" src="previews/phase08-night.png" alt="Saved scene and menu in dark mode">
+
+These are Canvas captures from the Compose tests. The [menu](mre/src/main/kotlin/studio/mubilabs/mre/MreContextMenu.kt) keeps a single optical surface mounted while its 44 dp trigger opens into a rounded panel. The native spring can reverse mid-transition. The text and icons are drawn separately from the refracted artwork. The Vulkan shader adjusts the backing to local brightness. Canvas uses a fixed tint and a mesh approximation. Reduce motion skips the transition.
+
+```kotlin
+var open by remember { mutableStateOf(false) }
+var saved by rememberSaveable { mutableStateOf(false) }
+var dark by rememberSaveable { mutableStateOf(false) }
+
+BackHandler(enabled = open) { open = false }
+MreBackdrop(bitmap = artwork, modifier = Modifier.fillMaxWidth().height(240.dp)) {
+    MreContextMenu(
+        expanded = open,
+        onExpandedChange = { open = it },
+        items = listOf(
+            MreMenuItem(if (saved) "Unsave scene" else "Save scene") { saved = !saved },
+            MreMenuItem(if (dark) "Light theme" else "Dark theme") { dark = !dark }
+        ),
+        modifier = Modifier.padding(8.dp),
+        dark = dark
+    )
+}
+```
+
+Supply an opaque bitmap for `artwork` and import `androidx.activity.compose.BackHandler` in the host. Place the menu last in a bounded backdrop. Allow 244 dp of width and 32 dp plus 48 dp per row in height, with additional room for outer padding. One to six rows are supported. The menu anchors at the top end in both layout directions. The host owns Back and input outside the backdrop. See [Actions](mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/Actions.kt) and [Lab](mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/MainActivity.kt) for icons, theme handling and dismissal.
 
 ## Glass buttons
 
-Open **Buttons**. Hold **Next scene** and watch the contour lines through the glass. Release it to move from Blue hour to Sunward to Afterglow. Tap the heart to mark a scene as a favorite for this demo session. Drag the image under the buttons to inspect their edges. Try **Clear** and **Vivid** to compare the same artwork with different optics.
-
-<img width="265" src="previews/phase07-buttons.png" alt="Blue hour with a refractive Next scene button and heart"> <img width="265" src="previews/phase07-afterglow.png" alt="Afterglow in dark mode with two saved scenes">
+Open **Actions**. Hold **Next scene** and watch the contour lines through the glass. Release it to move from Blue hour to Sunward to Afterglow. Tap the heart to mark a scene as a favorite for this demo session. Drag the image under the buttons to inspect their edges. Try **Clear** and **Vivid** to compare the same artwork with different optics.
 
 The screenshots show the Canvas fallback in Robolectric. The [button components](mre/src/main/kotlin/studio/mubilabs/mre/MreButton.kt) use a native pressure spring, a stationary Compose label or icon and a transparent optical layer. A centered tap produces a short radial color split. A sustained press settles with the glass raised. A cancelled press returns to rest without invoking the action. Reduce motion keeps the controls interactive and removes the spring motion.
 
@@ -61,7 +89,7 @@ The optional trailing composable displays a label next to the switch. See [Stage
 
 ## Tune the glass
 
-The **Optics** panel lets you adjust each effect from 0% to 150% on both Vulkan and Canvas. Changes reach all five controls even when the springs are at rest.
+The **Optics** panel lets you adjust each effect from 0% to 150% on both Vulkan and Canvas. Changes reach all six controls even when the springs are at rest.
 
 | Control | What changes | Clear | Natural | Vivid |
 | --- | --- | ---: | ---: | ---: |
@@ -97,7 +125,7 @@ Offscreen Vulkan captures on Mesa lavapipe. Each pair shows the same grid with b
 ## Measure your phone
 
 1. Turn off **Reduce motion** and tap **Compare Vulkan and Canvas**. Keep the app in the foreground. The demo waits for every measured control to confirm its backend. An unavailable Vulkan surface interrupts the comparison.
-2. Each pass has a one-second warmup and five seconds of the same timed gestures. In Buttons the two presses alternate every half second without invoking the actions. In the other tabs the switch changes state every half second alongside the navbar and slider. The sequence runs Vulkan first, then Canvas. Both passes use a timed sweep independent of the live switch setting. The app restores the original controls after the run or cancellation.
+2. Each pass has a one-second warmup and five seconds of the same timed gestures. In Actions the button presses alternate and the menu opens or closes every half second. The test requires fresh reports from the button, icon and menu. The script leaves the active scene and favorites unchanged. In the other tabs the switch changes state every half second alongside the navbar and slider. The sequence runs Vulkan first, then Canvas. Both passes use a timed sweep independent of the live switch setting. The app restores the original controls after the run or cancellation.
 3. **Window FPS** counts Android window frame reports within the measured interval. **P95** is the 95th percentile of the time between those frame timestamps. A tilde flags missed reports. Repeat the test if reports are missing.
 4. The separate control rates count TextureView updates for Vulkan and draw callbacks for Canvas. These are update rates. They cannot measure display scanout or GPU execution time. A stationary control can update less often than its window. Idle values clear automatically. On a software-only host the comparison is disabled.
 
@@ -176,6 +204,6 @@ bash scripts/test-vulkan.sh
 ../gradlew :mre-demo:testDebugUnitTest -PmreTestLib="$PWD/build/host/libmre_phase02.so"
 ```
 
-The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders 52 frames and checks backdrop sampling, magnification, edge bending and motion dispersion on all five controls. Android swapchain behavior, driver performance and actual refresh rates require device testing.
+The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders 66 frames and checks backdrop sampling, magnification, edge bending and motion dispersion on all six controls. Android swapchain behavior, driver performance and actual refresh rates require device testing.
 
 [MIT](../LICENSE) · MubiLabs

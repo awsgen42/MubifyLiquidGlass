@@ -12,6 +12,11 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import studio.mubilabs.mre.MreSwitch
+import studio.mubilabs.mre.MreMenuItem
+import studio.mubilabs.mre.MreContextMenu
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -34,12 +39,106 @@ import org.robolectric.annotation.GraphicsMode
 class MreDemoTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
+    // Phase 08
+    @Test fun tapMenuChangesOneActionAtATimeAndDismissesOutsideOrOnBack() = with(ui) {
+        val more = onNodeWithContentDescription("More actions")
+        val save = onNodeWithText("Save scene")
+        more.assertHasClickAction().performTouchInput { click(center) }
+        val y = save.assertIsDisplayed().fetchSemanticsNode().boundsInWindow.center.y
+        capture("menu",y)
+        save.performTouchInput { click(center) }
+        save.assertDoesNotExist()
+        onNodeWithText("1 saved").assertExists()
+        more.performClick()
+        onNodeWithText("Unsave scene").assertExists()
+        onNodeWithText("Dark theme").performTouchInput { click(center) }
+        onNodeWithContentDescription("Switch to light theme").assertExists()
+        more.performClick()
+        capture("menu-night",y)
+        onNodeWithText("Previous scene").performClick()
+        onNodeWithText("Afterglow").assertIsDisplayed()
+        more.performClick()
+        onNodeWithTag("postcard").performTouchInput { click(Offset(30f, height*.54f)) }
+        save.assertDoesNotExist()
+        more.performClick()
+        onNodeWithContentDescription("Reset controls").performTouchInput { click(center) }
+        save.assertDoesNotExist()
+        onNodeWithText("Afterglow").assertExists()
+        more.performClick()
+        runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
+        save.assertDoesNotExist()
+        onNodeWithText("1 saved").assertExists()
+        Unit
+    }
+
+    @Test fun menuLongPressReleasesWithoutActionUntilFingerMoves() = with(ui) {
+        val more = onNodeWithContentDescription("More actions")
+        val save = onNodeWithText("Save scene")
+        more.performTouchInput { longClick(center, 800) }
+        save.assertIsDisplayed()
+        onNodeWithText("0 saved").assertExists()
+        onNodeWithContentDescription("Dismiss menu").performClick()
+        more.performTouchInput { swipe(center,center - Offset(150f,0f),240) }
+        save.assertDoesNotExist()
+        onNodeWithText("0 saved").assertExists()
+        Unit
+    }
+
+    @Test fun holdSlideAndCancelThenCommitOneAction() = with(ui) {
+        val more = onNodeWithContentDescription("More actions")
+        val previous = onNodeWithText("Previous scene")
+        for (commit in listOf(false,true)) {
+            val anchor = more.fetchSemanticsNode().boundsInWindow.center
+            more.performTouchInput { down(center) }
+            mainClock.advanceTimeBy(850)
+            val target = previous.assertIsDisplayed().fetchSemanticsNode().boundsInWindow.center
+            val card = onNodeWithTag("postcard")
+            val corner = card.fetchSemanticsNode().boundsInWindow.topLeft
+            card.performTouchInput {
+                advanceEventTime(850)
+                moveTo((anchor+target)*.5f-corner)
+                moveTo(target-corner)
+            }
+            capture("menu-drag", target.y)
+            card.performTouchInput { if (commit) up() else cancel() }
+            previous.assertDoesNotExist()
+            onNodeWithText(if (commit) "Afterglow" else "Blue hour").assertIsDisplayed()
+            onNodeWithText("0 saved").assertExists()
+        }
+    }
+
+    @Test fun rightToLeftMenuAndDisabledItemsRespectReducedMotion() = with(ui) {
+        val expanded=mutableStateOf(false)
+        var count=0
+        runOnUiThread {
+            activity.setContent {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Box(Modifier.fillMaxSize()) {
+                        MreContextMenu(expanded.value, { expanded.value=it }, listOf(
+                            MreMenuItem("Locked",enabled=false) { count += 10 },
+                            MreMenuItem("Available") { count++ }
+                        ), reducedMotion=true,preferVulkan=false)
+                    }
+                }
+            }
+        }
+        val more = onNodeWithContentDescription("More actions")
+        val bounds = more.fetchSemanticsNode().boundsInWindow
+        assertTrue(bounds.left < 1f)
+        more.performTouchInput { click(center) }
+        onNodeWithText("Locked").assertIsNotEnabled().performTouchInput { click(center) }
+        runOnIdle { assertEquals(0,count) }
+        onNodeWithText("Available").performTouchInput { click(center) }
+        more.assertExists()
+        runOnIdle { assertEquals(1,count) }
+    }
+
     private fun tab(label: String) = ui.onNode(
         hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
     )
 
     @Test fun buttonsChangeOneScenePerTapAndKeepIndividualFavorites() = with(ui) {
-        tab("Buttons").assertIsSelected()
+        tab("Actions").assertIsSelected()
         val next = onNodeWithText("Next scene").assertIsDisplayed().assertHasClickAction()
         val heart = onNodeWithContentDescription("Add favorite").assertHasClickAction()
         val y = next.fetchSemanticsNode().boundsInWindow.center.y
@@ -62,11 +161,11 @@ class MreDemoTest {
         onNodeWithContentDescription("Remove favorite").performClick()
         onNodeWithText("1 saved").assertExists()
         tab("Journal").performClick()
-        tab("Buttons").performClick()
+        tab("Actions").performClick()
         onNodeWithText("1 saved").assertExists()
-        onAllNodesWithText("Canvas").assertCountEquals(2)
+        onAllNodesWithText("Canvas").assertCountEquals(3)
         onNodeWithText("Compare Vulkan and Canvas").performScrollTo().assertIsNotEnabled()
-        onNodeWithText("Both buttons need Vulkan. Toggle rendering to retry.").assertExists()
+        onNodeWithText("All three controls need Vulkan. Toggle rendering to retry.").assertExists()
         Unit
     }
 

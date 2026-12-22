@@ -29,7 +29,10 @@ struct Pixel { uint8_t r, g, b, a; };
 static_assert(sizeof(Pixel) == 4);
 using Image = std::vector<Pixel>;
 constexpr uint32_t width = 660;
-constexpr uint32_t maxHeight = 212;
+constexpr uint32_t artHeight = 212;
+constexpr uint32_t menuWidth = 488;
+constexpr uint32_t menuHeight = 352;
+constexpr uint32_t maxHeight = menuHeight;
 constexpr uint32_t switchWidth = 168;
 constexpr uint32_t switchHeight = 112;
 constexpr uint32_t buttonHeight = 120;
@@ -175,7 +178,7 @@ struct Offscreen {
         VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         image.imageType = VK_IMAGE_TYPE_2D;
         image.format = rgba;
-        image.extent = {width, maxHeight, 1};
+        image.extent = {width, artHeight, 1};
         image.mipLevels = image.arrayLayers = 1;
         image.samples = VK_SAMPLE_COUNT_1_BIT;
         image.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -307,10 +310,10 @@ struct Offscreen {
     // All submissions here are synchronous. Reuse the readback buffer as an
     // upload staging buffer and discard the previous texture on each upload.
     void upload(const Image& image) {
-        check(image.size() == width * maxHeight, "wrong bitmap size");
+        check(image.size() == width * artHeight, "wrong bitmap size");
         void* mapped;
         VK_OK(vkMapMemory(device, staging, 0, bytes, 0, &mapped));
-        std::memcpy(mapped, image.data(), bytes);
+        std::memcpy(mapped, image.data(), image.size()*sizeof(Pixel));
         vkUnmapMemory(device, staging);
         const auto cmd = startCommands();
         VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -324,7 +327,7 @@ struct Offscreen {
                              0, 0, nullptr, 0, nullptr, 1, &barrier);
         VkBufferImageCopy region{};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        region.imageExtent = {width, maxHeight, 1};
+        region.imageExtent = {width, artHeight, 1};
         vkCmdCopyBufferToImage(cmd, readback, artwork, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
@@ -408,7 +411,7 @@ void capture(const Image& image, const std::string& name, bool dark = false,
     for (size_t i=0; i<image.size(); ++i) {
         if (i%width >= w) continue;
         const auto p = image[i];
-        const auto y = ((i / width) * maxHeight + maxHeight/2) / (image.size()/width);
+        const auto y = ((i / width) * artHeight + artHeight/2) / (image.size()/width);
         const Pixel bg = texture ? texture->at(width*y + i%width) : solid;
         auto channel = [&](int fg, int back) { out.put(char(fg + (back*(255-p.a)+127)/255)); };
         channel(p.r,bg.r);
@@ -422,14 +425,17 @@ struct Control {
     mre::Engine engine;
     int kind;
     uint32_t buttonWidth;
-    explicit Control(int k, uint32_t w = pillWidth) : kind(k), buttonWidth(w) { engine.reset(1, .65f); }
+    explicit Control(int k, uint32_t w = pillWidth) : kind(k), buttonWidth(w) {
+        engine.reset(1, k == mre::Engine::Menu ? 0.f : .65f);
+    }
     Push sample(float target, int phase, int frames, bool dark=false) {
         float f[mre::Engine::kFrameSize]{};
         for (int i=0; i<frames; ++i) engine.step(1.f/60,kind,target,phase,false,f);
         const bool toggle = kind == mre::Engine::Switch;
         const bool button = kind == mre::Engine::Button;
-        return {float(button ? buttonWidth : toggle ? switchWidth : width),
-                button ? float(buttonHeight) : toggle ? float(switchHeight) : kind == 0 ? 212.f : 144.f,
+        const bool menu = kind == mre::Engine::Menu;
+        return {float(menu ? menuWidth : button ? buttonWidth : toggle ? switchWidth : width),
+                float(menu ? menuHeight : button ? buttonHeight : toggle ? switchHeight : kind == 0 ? 212 : 144),
                 2.f, float(kind),
                 // Match the six vec4s sent by packFrame with default optics.
                 f[0], f[1], f[2], f[3], f[7], 0.f, f[6], f[7],
@@ -449,8 +455,8 @@ int alphaPeak(const Image& image, int x, int y) {
 constexpr uint32_t period = 23;
 Image pattern(bool verticalBars) {
     constexpr Pixel colors[] = {{20,95,204,255}, {5,154,169,255}, {118,68,184,255}, {223,74,102,255}};
-    Image art(width*maxHeight);
-    for (uint32_t y=0;y<maxHeight;++y)
+    Image art(width*artHeight);
+    for (uint32_t y=0;y<artHeight;++y)
         for (uint32_t x=0;x<width;++x) {
             const bool rule = y%31 < 3 || (verticalBars && x%period < 3);
             art[y*width+x] = rule ? Pixel{255,255,255,255} : colors[(x/89)%4];
@@ -461,6 +467,12 @@ Image pattern(bool verticalBars) {
 // Test at 2 px/dp. Compact controls use a smaller crop of the same texture.
 struct Lens { const char* name; float cx, cy, rx, ry; };
 Lens lens(const Push& p) {
+    if (p[3] == float(mre::Engine::Menu)) {
+        const float x = 44.f + (p[0]*.5f - 60.f)*p[4];
+        const float y = 44.f + (p[1]*.5f - 60.f)*p[4];
+        return {"menu", p[0]-16.f-x, 16.f+y, std::min(x*p[18],p[0]*.5f-4.f),
+                std::min(y*p[19],p[1]*.5f-4.f)};
+    }
     if (p[3] == float(mre::Engine::Button))
         return {p[0] == iconSize ? "icon" : "button", p[0]*.5f + (p[16]-.5f)*8,
                 p[1]*.5f - 2.4f*p[6], std::min((p[0]-32)*.5f*p[18],p[0]*.5f-7), 44*p[19]};
@@ -500,6 +512,7 @@ void verifyOptics(Offscreen& renderer, const Image& grid, Push held, Push moving
     const auto pose = lens(held);
     const std::string name = pose.name;
     const bool toggle = held[3] == float(mre::Engine::Switch);
+    const bool menu = held[3] == float(mre::Engine::Menu);
     auto sweep = [&](float refraction, float magnification) {
         auto p = held;
         p[9] = magnification - 1.f;
@@ -520,7 +533,9 @@ void verifyOptics(Offscreen& renderer, const Image& grid, Push held, Push moving
             check(difference(flat[i],bevel[i]) < 3, "refraction changed the clear center");
             magnified += difference(flat[i],zoom[i]) >= 20;
         }
-        if (dx < 20 && dy > pose.ry-12 && dy < pose.ry-2)
+        // The tall menu's side bevel crosses the grid's vertical rules.
+        if (menu ? (std::abs(dy) < 30 && dx > pose.rx-12 && dx < pose.rx-2) :
+                   (dx < 20 && dy > pose.ry-12 && dy < pose.ry-2))
             refracted += difference(flat[i],bevel[i]) >= 20;
     }
     check(magnified > 8, "magnification did not change central samples");
@@ -581,6 +596,64 @@ void verifyButton(Offscreen& renderer, const Image& bands, const Image& grid, ui
     capture(ruled,name+"-grid.ppm",false,&grid,w);
     verifyDisplacement(smooth,ruled,hold);
     verifyOptics(renderer,grid,hold,pulse);
+}
+
+void verifyMenu(Offscreen& renderer, const Image& bands, const Image& grid) {
+    using E = mre::Engine;
+    Control menu(E::Menu);
+    auto inspect = [&](const Push& pc, const char* file) {
+        const auto pose = lens(pc);
+        const auto pixels = renderer.draw(pc);
+        capture(pixels,file,pc[14] != 0,nullptr,menuWidth);
+        // Measure the four visible lips, ignoring the softer drop shadow.
+        int l = menuWidth, t = int(pc[1]), r = 0, b = 0;
+        for (size_t i=0; i<pixels.size(); ++i) {
+            if (pixels[i].a < 120) continue;
+            const int x = int(i%width), y = int(i/width);
+            l = std::min(l,x); r = std::max(r,x+1);
+            t = std::min(t,y); b = std::max(b,y+1);
+        }
+        check(std::abs(l - (pose.cx-pose.rx)) < 3 && std::abs(r - (pose.cx+pose.rx)) < 3 &&
+              std::abs(t - (pose.cy-pose.ry)) < 3 && std::abs(b - (pose.cy+pose.ry)) < 3,
+              "menu must grow from the top-right trigger with its own scale");
+        return pixels;
+    };
+    const auto closed = inspect(menu.sample(0,E::Release,1),"menu-trigger.ppm");
+    check(closed[60*width+428].a > 150 && closed[20*width+388].a < 10 &&
+          closed[176*width+244].a == 0, "menu must start as a round 44dp button");
+    auto opening = menu.sample(1,E::Release,4);
+    inspect(opening,"menu-opening.ppm");
+    const auto reversing = menu.sample(0,E::Release,3);
+    inspect(reversing,"menu-reversing.ppm");
+    check(opening[7] > 0 && reversing[7] < 0 && reversing[4] < opening[4] &&
+          opening[6] > 0 && reversing[12] > 0, "menu must reverse its travel and prism");
+    const auto returned = renderer.draw(menu.sample(0,E::Release,120));
+    check(!std::memcmp(returned.data(),closed.data(),closed.size()*sizeof(Pixel)),
+          "menu reversal left residual pixels");
+
+    auto open = menu.sample(1,E::Release,120);
+    const auto panel = inspect(open,"menu-open.ppm");
+    const auto dark = inspect(menu.sample(1,E::Release,1,true),"menu-dark.ppm");
+    const auto center = 176*width + 244;
+    check(panel[center].a >= 163 && panel[center].a <= 169 && panel[center].r == panel[center].b,
+          "menu backing must remain neutral and translucent");
+    check(dark[center].a > 170 && dark[center].a < 185 && dark[center].r < 20,
+          "menu must adapt to dark mode");
+    check(panel[16*width+16].a == 0 && panel[40*width+40].a > 120 && panel[176*width+20].a < 120,
+          "menu must have rounded 24dp corners and a clear rim");
+    auto compact = open;
+    compact[1] -= 96.f;
+    inspect(compact,"menu-compact.ppm");
+
+    open[22] = float(menuWidth)/width;
+    open[23] = 1;
+    renderer.upload(bands);
+    const auto smooth = renderer.draw(open);
+    renderer.upload(grid);
+    const auto ruled = renderer.draw(open);
+    capture(ruled,"menu-grid.ppm",false,&grid,menuWidth);
+    verifyDisplacement(smooth,ruled,open);
+    verifyOptics(renderer,grid,open,opening);
 }
 } // namespace
 
@@ -657,6 +730,7 @@ int main() {
     verifyOptics(renderer,grid,switchPush,toggle.sample(1,E::Drag,2));
     verifyButton(renderer,bands,grid,pillWidth);
     verifyButton(renderer,bands,grid,iconSize);
+    verifyMenu(renderer,bands,grid);
     std::cout << "PASS: " << renderer.renders
               << " offscreen frames, alpha, motion, projection and independent optics\n";
 }

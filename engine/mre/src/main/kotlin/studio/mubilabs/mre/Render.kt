@@ -102,10 +102,9 @@ private class Transmission {
     fun draw(
         scope: DrawScope, art: BackdropFrame, cx: Float, cy: Float,
         half: Float, h: Float, frame: FloatArray, dark: Boolean, nav: Boolean,
-        path: Path, slope: Float
+        path: Path, slope: Float, radius: Float = minOf(half,h), fullMesh: Boolean = nav
     ): Unit = with(scope) {
         if (art.width == 0f || art.height <= 0f || art.bitmap.isRecycled) return@with
-        val radius = minOf(half,h)
         val axisX = half-radius
         val axisY = h-radius
         val band = minOf(if (nav) 12.5f else 8.5f, radius*.60f)
@@ -117,7 +116,8 @@ private class Transmission {
         val depth = power*(if (nav) 19f else 12.5f)
         val prism = frame[8] * (if (frame[3] < 0f) -1f else 1f)
         val rgb = abs(prism) > .045f
-        val lines = if (nav) rows else 26
+        // Keep menu tessellation constant across the entire open/close motion.
+        val lines = if (fullMesh) rows else 26
         val px = size.width / density / art.width
         val py = size.height / density / art.height
         val x0 = -art.left*px - cx
@@ -213,10 +213,11 @@ private class Transmission {
 
 // Match the shader's y / (1 + slope * x) capsule. Both the clipping
 // boundary and the visible edge use this exact contour.
-private fun GlassInk.shape(half: Float, h: Float, slope: Float): Path {
+private fun GlassInk.shape(
+    half: Float, h: Float, slope: Float, radius: Float = minOf(half,h)
+): Path {
     val path = silhouette
     path.reset()
-    val radius = minOf(half,h)
     if (abs(slope*half) < .0005f || half < h) {
         path.addRoundRect(RoundRect(-half,-h,half,h,CornerRadius(radius)))
         return path
@@ -474,9 +475,8 @@ internal fun DrawScope.drawMreSwitch(frame: FloatArray, dark: Boolean, backdrop:
 // contact shadow are independent of the transmitted content underneath.
 private fun DrawScope.lens(
     ink: GlassInk, half: Float, h: Float, frame: FloatArray, dark: Boolean, nav: Boolean,
-    slope: Float
+    slope: Float, r: Float = minOf(half, h)
 ) {
-    val r = minOf(half, h)
     val path = ink.silhouette
     val lift = frame[2].coerceIn(0f, 1f)
     val gleam = frame[31].coerceIn(-1f, 1f)
@@ -515,7 +515,9 @@ private fun DrawScope.lens(
         }
         val diameter = 2f*(r - inset)
         val arcHeight = diameter*(1f - direction*slope*(half-r*.36f))
-        val arc = Offset(if (side == 0) innerX else half - inset - diameter, -arcHeight*.5f)
+        // On a panel the corner arcs sit above and below the midline.
+        val arc = Offset(if (side == 0) innerX else half - inset - diameter,
+            -arcHeight*.5f - direction*(h-r))
         val arcSize = Size(diameter, arcHeight)
         val angle = (if (side == 0) 197f else 12f) + 9f * gleam
         drawArc(white, angle, 42f + 14f*lift, false, arc, arcSize,
@@ -554,6 +556,50 @@ internal fun DrawScope.drawMreButton(frame: FloatArray, dark: Boolean, backdrop:
                 drawPath(path,backing,alpha=if (dark) .60f else .50f)
             }
             lens(ink,half,h,frame,dark,false,slope)
+        }
+    }
+}
+
+// Morph around the top-end anchor. Resolve the position from the unscaled
+// panel so spring travel expands equally on both sides of its center.
+internal fun DrawScope.drawMreMenu(frame: FloatArray, dark: Boolean, backdrop: BackdropFrame?) {
+    val d = density
+    val width = size.width / d
+    val height = size.height / d
+    val progress = frame[0].coerceIn(0f, 1f)
+    val baseX = 22f + (width*.5f - 30f)*progress
+    val baseY = 22f + (height*.5f - 30f)*progress
+    val half = minOf(baseX*frame[LENS + 3], width*.5f - 2f)
+    val h = minOf(baseY*frame[LENS + 4], height*.5f - 2f)
+    val radius = minOf(24f, half, h)
+    if (radius <= 2f) return
+    val cx = width - 8f - baseX
+    val y = 8f + baseY - height*.5f
+    val ink = inkCache.get()!!
+    val path = ink.shape(half, h, 0f, radius)
+    translate(left = d*cx, top = center.y + d*y) {
+        scale(d, d, pivot = Offset.Zero) {
+            if (backdrop != null) {
+                ink.mesh.draw(this, backdrop, cx, y, half, h, frame, dark, false,
+                    path, 0f, radius, fullMesh = true)
+            }
+            // Approximate the shader's edge-distance smoothstep without a
+            // bitmap readback. Use midpoint contrast compensation for art.
+            val backing = if (dark) shadow else white
+            val opacity = (if (dark) .70f else .65f) + if (backdrop != null) .05f else 0f
+            val band = minOf(8.5f, radius*.6f)
+            var previous = 0f
+            for (i in 0..8) {
+                val t = i / 8f
+                val target = .08f + (opacity - .08f)*t*t*(3f - 2f*t)
+                val inset = band * ((i - .5f) / 8f).coerceAtLeast(0f)
+                // Source-over accumulates opacity. Only add the difference.
+                drawRoundRect(backing, Offset(inset-half, inset-h),
+                    Size(2f*(half-inset), 2f*(h-inset)), CornerRadius(radius-inset),
+                    alpha = (target - previous)/(1f - previous))
+                previous = target
+            }
+            lens(ink, half, h, frame, dark, false, 0f, radius)
         }
     }
 }

@@ -33,8 +33,17 @@ struct Driver {
         assert(near(f[17], f[19] * .5f));
         assert(f[23] == .5f);
         if (kind != E::Navigation) {
-            assert(f[6] == 0 && f[19] == (kind == E::Button ? 0.f : f[0]) && near(f[22], f[0]));
+            const bool hasFill = kind == E::Slider || kind == E::Switch;
+            assert(f[6] == 0 && f[19] == (hasFill ? f[0] : 0.f) && near(f[22], f[0]));
             for (int i = 0; i < 4; ++i) assert(f[27 + i] == f[22 + i]);
+            if (kind == E::Menu) {
+                assert(f[24] == f[4] && f[25] == f[5]);
+                assert(f[24] <= 1.03f && f[25] <= 1.03f);
+                if (!again) {
+                    assert(f[24] == 1 && f[25] == 1 && f[1] == 0 && f[2] == 0);
+                    assert(f[3] == 0 && f[8] == 0 && f[31] == 0);
+                }
+            }
             if (kind == E::Button) {
                 assert(f[24] == f[25] && f[24] == f[4] && f[24] <= 1.12f);
                 const float stretched = 1.f + (f[24] - 1.f) * 1.5f;
@@ -196,6 +205,47 @@ void buttonDrag() {
     d.settle(0.f, E::Release);
 }
 
+void menuMorph() {
+    Driver d(E::Menu);
+    for (int end = 1; end >= 0; --end) {
+        const float start = 1.f - end, sign = end ? 1.f : -1.f;
+        d.core.reset(0, start);
+        assert(!d.step(0, start, E::Release) && d.f[0] == start && d.f[10] == 15);
+        assert(d.step(0, end, E::Tap) && d.f[0] == start);
+        float previous = start;
+        int frames = 0;
+        do {
+            ++frames;
+            bool active = d.step(1.f / 120, end, E::Release);
+            assert(sign * (d.f[0] - previous) > 0 && d.f[10] == 12);
+            if (frames == 6) {
+                assert(d.f[24] > 1.01f && d.f[25] > 1.01f);
+                assert(sign * d.f[3] > .5f && sign * d.f[31] > .5f);
+                assert(d.f[2] > .5f && d.f[8] > .5f);
+            }
+            if (!active) break;
+            previous = d.f[0];
+            assert(frames < 40);
+        } while (true);
+        assert(frames >= 27 && frames <= 40 && d.f[0] == end);
+        assert(!d.step(.016f, end, E::Release) && d.f[10] == 0);
+        assert(!d.step(.016f, end, E::Tap) && d.f[10] == 0);
+    }
+}
+
+void menuReversal() {
+    Driver d(E::Menu);
+    assert(d.step(0, 1, E::Tap) && d.f[0] == .25f);
+    assert(d.step(.055f, 1, E::Release));
+    const float x = d.f[0], v = d.f[3], w = d.f[24], flex = d.f[31];
+    assert(d.step(0, 0, E::Tap) && d.f[10] == 0);
+    assert(d.f[0] == x && d.f[3] == v && d.f[24] == w && d.f[31] == flex);
+    assert(d.step(.055f, 0, E::Release) && d.f[3] < 0 && d.f[31] < 0);
+    assert(!d.step(0, 1, E::Tap, true) && d.f[0] == 1 && d.f[10] == 12);
+    assert(!d.step(0, 0, E::Tap, true) && d.f[0] == 0 && d.f[10] == 12);
+    assert(!d.step(.016f, 0, E::Release) && d.f[10] == 0);
+}
+
 void reducedMotionAndReset() {
     Driver d(E::Navigation);
     d.step(.05f, 2, E::Tap);
@@ -290,7 +340,7 @@ void robustInputs() {
     unsigned seed = 1;
     for (int i = 0; i < 32000; ++i) {
         seed = seed * 1664525u + 1013904223u;
-        d.kind = (i / 250) % 4;
+        d.kind = (i / 250) % (E::Menu + 1);
         const float target = static_cast<float>(seed % 3000) / 1000.f - .5f;
         const float dt = static_cast<float>((seed >> 20) % 128) / 1000.f;
         d.step(dt, target, (seed >> 15) & 3, (i % 29) == 0);
@@ -306,13 +356,16 @@ int main() {
     reducedMotionAndReset();
     buttonPulse();
     buttonDrag();
+    menuMorph();
+    menuReversal();
     timing(E::Navigation);
     timing(E::Button);
+    timing(E::Menu);
     liquidReversal(E::Navigation);
     liquidReversal(E::Slider);
     liquidReversal(E::Switch);
     directionalSymmetry();
     robustInputs();
-    puts("MRE host tests passed (14 groups including 32,000 mixed input frames)");
+    puts("MRE host tests passed (17 groups including 32,000 mixed input frames)");
     return 0;
 }

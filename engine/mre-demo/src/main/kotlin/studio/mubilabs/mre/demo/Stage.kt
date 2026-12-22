@@ -26,7 +26,7 @@ internal fun Modes(current: Int, dark: Boolean, onSelect: (Int) -> Unit) {
     val ink = if (dark) Color(0xFFE0EDFE) else Color(0xFF30415D)
     val accent = if (dark) Color(0xFF92C9FF) else Color(0xFF095DD2)
     Row(Modifier.fillMaxWidth().selectableGroup().background(rail,CircleShape).padding(4.dp)) {
-        listOf("Buttons","Journal","Photo","Patterns").forEachIndexed { slot, label ->
+        listOf("Actions","Journal","Photo","Patterns").forEachIndexed { slot, label ->
             val index = (slot+3) % 4
             val selected = current == index
             Box(Modifier.weight(1f).height(40.dp).clip(CircleShape)

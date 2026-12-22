@@ -1,8 +1,8 @@
-# Mubify Render Engine · Phase 07
+# Mubify Render Engine · Phase 08
 
-[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-07/engine/downloads/MRE-Phase07-APK.zip) · [Source, previews and guide](engine/) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-08/engine/downloads/MRE-Phase08-APK.zip) · [Source, previews and guide](engine/) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-By MubiLabs. Press and hold MreButton and MreIconButton over three interactive panoramas. Compare their Vulkan and Canvas rendering in MRE Lab 07.
+By MubiLabs. Tap the three dots to open the glass menu, or hold and slide to an action. Compare button, icon and menu updates on Vulkan and Canvas.
 
 ---
 
