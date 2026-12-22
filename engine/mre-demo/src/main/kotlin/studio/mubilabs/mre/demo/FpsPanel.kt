@@ -47,6 +47,8 @@ internal data class Reading(val fps: Double, val frames: Int, val p95ms: Double,
 
 // Independent streams avoid attributing a delayed texture update to a new
 // backend. Callbacks fill ring buffers and never trigger a redraw.
+// Each scene owns its counters. In Buttons the first two streams belong
+// to the text and icon buttons, and no switch stream is required.
 internal class ControlCounters {
     private val nav = Array(MreRenderer.values().size) { WindowSamples() }
     private val slider = Array(nav.size) { WindowSamples() }
@@ -61,12 +63,13 @@ internal class ControlCounters {
     fun switchRate(mode: MreRenderer, from: Long, until: Long, live: Boolean = false) =
         toggle[mode.ordinal].read(from, until, live)?.fps
 
-    fun measured(reading: Reading, mode: MreRenderer, from: Long, until: Long): Reading? {
+    fun measured(reading: Reading, mode: MreRenderer, from: Long, until: Long,
+                 buttons: Boolean = false): Reading? {
         if (mode != MreRenderer.Vulkan && mode != MreRenderer.Canvas) return null
         return reading.copy(
             navbarHz = navRate(mode, from, until) ?: return null,
             sliderHz = sliderRate(mode, from, until) ?: return null,
-            switchHz = switchRate(mode, from, until) ?: return null
+            switchHz = if (buttons) null else (switchRate(mode, from, until) ?: return null)
         )
     }
 }
@@ -184,21 +187,24 @@ internal fun pose(gpu: Boolean, elapsed: Long): Trial {
 
 // A mixed set of surfaces is still transitioning. A single fallback prevents
 // the run from being presented as a measurement of the requested renderer.
-internal fun trialBackend(nav: MreRenderer, slider: MreRenderer, toggle: MreRenderer): MreRenderer =
+internal fun trialBackend(nav: MreRenderer, slider: MreRenderer, toggle: MreRenderer,
+                          buttons: Boolean = false): MreRenderer =
     when {
         nav == MreRenderer.Fallback || slider == MreRenderer.Fallback ||
-            toggle == MreRenderer.Fallback -> MreRenderer.Fallback
-        nav == slider && nav == toggle -> nav
+            (!buttons && toggle == MreRenderer.Fallback) -> MreRenderer.Fallback
+        nav == slider && (buttons || nav == toggle) -> nav
         else -> MreRenderer.Starting
     }
 
 @Composable
 internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slider: MreRenderer,
                       switchBackend: MreRenderer, reduced: Boolean, counters: ControlCounters,
-                      onRun: (Trial?) -> Unit) {
+                      buttons: Boolean = false, onRun: (Trial?) -> Unit) {
     val meter = rememberMeter()
     val publish by rememberUpdatedState(onRun)
-    val actual by rememberUpdatedState(trialBackend(navbar, slider, switchBackend))
+    val actual by rememberUpdatedState(trialBackend(navbar, slider, switchBackend, buttons))
+    val firstControl = if (buttons) "Button" else "Navbar"
+    val secondControl = if (buttons) "Icon" else "Slider"
     var running by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var live by remember { mutableStateOf<String?>(null) }
@@ -206,7 +212,7 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
     var gpu by remember { mutableStateOf<Reading?>(null) }
     var canvas by remember { mutableStateOf<Reading?>(null) }
 
-    LaunchedEffect(meter, vulkan, navbar, slider, switchBackend) {
+    LaunchedEffect(meter, vulkan, navbar, slider, if (buttons) null else switchBackend, counters) {
         live = null
         cadence = null
         if (meter == null || actual == MreRenderer.Starting) return@LaunchedEffect
@@ -218,9 +224,12 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
             val sample = meter.read(from, now, live = true)
             val n = counters.navRate(navbar, from, now, true)
             val s = counters.sliderRate(slider, from, now, true)
-            val w = counters.switchRate(switchBackend, from, now, true)
-            cadence = if (n == null && s == null && w == null) null else
-                "Nav ${rate(n)}/s  ·  Slider ${rate(s)}/s  ·  Switch ${rate(w)}/s"
+            val w = if (buttons) null else counters.switchRate(switchBackend, from, now, true)
+            cadence = when {
+                n == null && s == null && w == null -> null
+                buttons -> "$firstControl ${rate(n)}/s  ·  $secondControl ${rate(s)}/s"
+                else -> "Nav ${rate(n)}/s  ·  Slider ${rate(s)}/s  ·  Switch ${rate(w)}/s"
+            }
             live = sample?.let { (if (it.missed > 0) "~" else "") + it.fps.roundToInt() + " FPS" }
         }
     }
@@ -245,7 +254,7 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
                 withFrameNanos { }
                 val request = System.nanoTime()
                 var fallbackSince = 0L
-                // All three surfaces report independently during a backend change.
+                // The active surfaces report independently during a backend change.
                 while (true) {
                     val now = System.nanoTime()
                     if (actual == mode && now - request >= SECOND / 8) break
@@ -288,7 +297,7 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
                     message = "Incomplete $name sample. Try again."
                     return@LaunchedEffect
                 }
-                val complete = counters.measured(result, mode, timestamp, timestamp + PASS)
+                val complete = counters.measured(result, mode, timestamp, timestamp + PASS, buttons)
                 if (complete == null) {
                     message = "Missing $name control updates. Run the comparison again."
                     return@LaunchedEffect
@@ -317,7 +326,8 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
             MetricText("Window FPS", ink, 16, Modifier.weight(1f), true)
             MetricText(live ?: if (meter == null) "—" else "Idle", accent, 15, bold = true)
         }
-        MetricText(cadence ?: "Control updates per second", muted, 12)
+        MetricText(cadence ?: (if (buttons) "Button and icon updates per second"
+            else "Control updates per second"), muted, 12)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((name, reading) in listOf("Vulkan run" to gpu, "Canvas run" to canvas)) {
@@ -330,9 +340,9 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
                     if (reading != null) {
                         MetricText(String.format(Locale.US, "P95 %.1f ms", reading.p95ms), muted, 12)
                         Spacer(Modifier.height(5.dp))
-                        MetricText("Navbar ${rate(reading.navbarHz)}/s", muted, 12)
-                        MetricText("Slider ${rate(reading.sliderHz)}/s", muted, 12)
-                        MetricText("Switch ${rate(reading.switchHz)}/s", muted, 12)
+                        MetricText("$firstControl ${rate(reading.navbarHz)}/s", muted, 12)
+                        MetricText("$secondControl ${rate(reading.sliderHz)}/s", muted, 12)
+                        if (!buttons) MetricText("Switch ${rate(reading.switchHz)}/s", muted, 12)
                     }
                 }
             }
@@ -340,10 +350,12 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
         Spacer(Modifier.height(12.dp))
         MetricText(when {
             !running && actual == MreRenderer.Fallback ->
-                "All three controls need Vulkan. Toggle rendering to retry."
+                if (buttons) "Both buttons need Vulkan. Toggle rendering to retry."
+                else "All three controls need Vulkan. Toggle rendering to retry."
             meter == null -> "Window frame metrics unavailable."
             reduced -> "Turn off Reduce motion to run the comparison."
             message.isNotEmpty() -> message
+            buttons -> "Same presses for both runs. Warmup excluded."
             else -> "Same motion for both runs. Warmup excluded."
         }, muted, 12)
         Spacer(Modifier.height(12.dp))

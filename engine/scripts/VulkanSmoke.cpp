@@ -32,6 +32,9 @@ constexpr uint32_t width = 660;
 constexpr uint32_t maxHeight = 212;
 constexpr uint32_t switchWidth = 168;
 constexpr uint32_t switchHeight = 112;
+constexpr uint32_t buttonHeight = 120;
+constexpr uint32_t iconSize = buttonHeight;
+constexpr uint32_t pillWidth = 264;
 constexpr VkFormat rgba = VK_FORMAT_R8G8B8A8_UNORM;
 constexpr VkDeviceSize bytes = width * maxHeight * sizeof(Pixel);
 
@@ -396,9 +399,10 @@ struct Offscreen {
 };
 
 // Compose the readback over a pale or charcoal test backdrop for inspection.
-void capture(const Image& image, const std::string& name, bool dark = false, const Image* texture = nullptr) {
+void capture(const Image& image, const std::string& name, bool dark = false,
+             const Image* texture = nullptr, uint32_t w = width) {
     std::ofstream out(name, std::ios::binary);
-    const auto w = image.size()/width == switchHeight ? switchWidth : width;
+    if (image.size()/width == switchHeight) w = switchWidth;
     out << "P6\n" << w << " " << image.size()/width << "\n255\n";
     const Pixel solid = dark ? Pixel{25,34,52,255} : Pixel{219,239,248,255};
     for (size_t i=0; i<image.size(); ++i) {
@@ -417,12 +421,15 @@ void capture(const Image& image, const std::string& name, bool dark = false, con
 struct Control {
     mre::Engine engine;
     int kind;
-    explicit Control(int k) : kind(k) { engine.reset(1, .65f); }
+    uint32_t buttonWidth;
+    explicit Control(int k, uint32_t w = pillWidth) : kind(k), buttonWidth(w) { engine.reset(1, .65f); }
     Push sample(float target, int phase, int frames, bool dark=false) {
         float f[mre::Engine::kFrameSize]{};
         for (int i=0; i<frames; ++i) engine.step(1.f/60,kind,target,phase,false,f);
         const bool toggle = kind == mre::Engine::Switch;
-        return {float(toggle ? switchWidth : width), toggle ? float(switchHeight) : kind == 0 ? 212.f : 144.f,
+        const bool button = kind == mre::Engine::Button;
+        return {float(button ? buttonWidth : toggle ? switchWidth : width),
+                button ? float(buttonHeight) : toggle ? float(switchHeight) : kind == 0 ? 212.f : 144.f,
                 2.f, float(kind),
                 // Match the six vec4s sent by packFrame with default optics.
                 f[0], f[1], f[2], f[3], f[7], 0.f, f[6], f[7],
@@ -451,9 +458,12 @@ Image pattern(bool verticalBars) {
     return art;
 }
 
-// Test at 2 px/dp. The switch occupies a smaller crop of the same texture.
+// Test at 2 px/dp. Compact controls use a smaller crop of the same texture.
 struct Lens { const char* name; float cx, cy, rx, ry; };
 Lens lens(const Push& p) {
+    if (p[3] == float(mre::Engine::Button))
+        return {p[0] == iconSize ? "icon" : "button", p[0]*.5f + (p[16]-.5f)*8,
+                p[1]*.5f - 2.4f*p[6], std::min((p[0]-32)*.5f*p[18],p[0]*.5f-7), 44*p[19]};
     if (p[3] == float(mre::Engine::Switch))
         return {"switch", 56 + 56*p[16], 56 - 2.4f*p[6], 36*p[18], 30*p[19]};
     if (p[3] == float(mre::Engine::Navigation))
@@ -499,9 +509,9 @@ void verifyOptics(Offscreen& renderer, const Image& grid, Push held, Push moving
     const auto flat = sweep(0,0);
     const auto bevel = sweep(1.5f,0);
     const auto zoom = sweep(0,1.5f);
-    capture(flat,name+"-flat.ppm",false,&grid);
-    capture(bevel,name+"-bevel.ppm",false,&grid);
-    capture(zoom,name+"-zoom.ppm",false,&grid);
+    capture(flat,name+"-flat.ppm",false,&grid,uint32_t(held[0]));
+    capture(bevel,name+"-bevel.ppm",false,&grid,uint32_t(held[0]));
+    capture(zoom,name+"-zoom.ppm",false,&grid,uint32_t(held[0]));
     unsigned magnified = 0, refracted = 0;
     for (size_t i=0; i<flat.size(); ++i) {
         const float dx = std::abs(i%width + .5f - pose.cx);
@@ -524,7 +534,7 @@ void verifyOptics(Offscreen& renderer, const Image& grid, Push held, Push moving
     const auto prism = renderer.draw(moving);
     moving[12] = 0;
     const auto clear = renderer.draw(moving);
-    capture(prism,name+"-prism.ppm",false,&grid);
+    capture(prism,name+"-prism.ppm",false,&grid,uint32_t(held[0]));
     unsigned separated = 0;
     for (size_t i=0; i<prism.size(); ++i) {
         check(prism[i].a == clear[i].a, "dispersion changed coverage");
@@ -535,6 +545,42 @@ void verifyOptics(Offscreen& renderer, const Image& grid, Push held, Push moving
     check(separated > 15, "motion prism did not separate red and blue");
     std::cout << name << ": " << magnified << " center, "
               << refracted << " bevel, " << separated << " prism pixels" << std::endl;
+}
+
+void verifyButton(Offscreen& renderer, const Image& bands, const Image& grid, uint32_t w) {
+    using E = mre::Engine;
+    Control button(E::Button,w);
+    const auto center = width*(buttonHeight/2) + w/2;
+    const auto idle = button.sample(.5f,E::Release,1);
+    const auto rest = renderer.draw(idle);
+    const auto dark = renderer.draw(button.sample(.5f,E::Release,1,true));
+    check(rest[center].a >= 125 && rest[center].a <= 130 && rest[center].r == rest[center].b,
+          "neutral translucent button");
+    check(dark[center].a > 140 && dark[center].a < 165 && dark[center].r < 20, "dark button backing");
+    check(rest[width*(buttonHeight/2)].a == 0, "no track outside button");
+
+    // Even a dead-center tap expands the aperture and separates the channels.
+    const auto pulse = button.sample(.5f,E::Tap,2);
+    auto hold = button.sample(.5f,E::Drag,60);
+    const auto pressed = renderer.draw(hold);
+    const std::string name = lens(hold).name;
+    capture(rest,name+"-rest.ppm",false,nullptr,w);
+    capture(pressed,name+"-held.ppm",false,nullptr,w);
+    check(alphaPeak(pressed,w/2,9) > alphaPeak(rest,w/2,9) + 80, "press must lift the rim");
+    const auto release = button.sample(.5f,E::Release,120);
+    const auto settled = renderer.draw(release);
+    check(release[12] == 0 && !std::memcmp(rest.data(),settled.data(),settled.size()*sizeof(Pixel)),
+          "release must restore idle pixels without color bleed");
+
+    hold[22] = float(w)/width;
+    hold[23] = 1;
+    renderer.upload(bands);
+    const auto smooth = renderer.draw(hold);
+    renderer.upload(grid);
+    const auto ruled = renderer.draw(hold);
+    capture(ruled,name+"-grid.ppm",false,&grid,w);
+    verifyDisplacement(smooth,ruled,hold);
+    verifyOptics(renderer,grid,hold,pulse);
 }
 } // namespace
 
@@ -609,6 +655,8 @@ int main() {
     verifyOptics(renderer,grid,navPush,moving);
     verifyOptics(renderer,grid,sliderPush,slider.sample(.3f,E::Drag,2));
     verifyOptics(renderer,grid,switchPush,toggle.sample(1,E::Drag,2));
+    verifyButton(renderer,bands,grid,pillWidth);
+    verifyButton(renderer,bands,grid,iconSize);
     std::cout << "PASS: " << renderer.renders
               << " offscreen frames, alpha, motion, projection and independent optics\n";
 }

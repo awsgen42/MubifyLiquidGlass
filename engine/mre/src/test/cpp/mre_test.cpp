@@ -33,8 +33,14 @@ struct Driver {
         assert(near(f[17], f[19] * .5f));
         assert(f[23] == .5f);
         if (kind != E::Navigation) {
-            assert(f[6] == 0 && f[19] == f[0] && near(f[22], f[0]));
+            assert(f[6] == 0 && f[19] == (kind == E::Button ? 0.f : f[0]) && near(f[22], f[0]));
             for (int i = 0; i < 4; ++i) assert(f[27 + i] == f[22 + i]);
+            if (kind == E::Button) {
+                assert(f[24] == f[25] && f[24] == f[4] && f[24] <= 1.12f);
+                const float stretched = 1.f + (f[24] - 1.f) * 1.5f;
+                assert(22.f * stretched + 2.f < 30.f);
+                if (f[3] == 0.f) assert(f[8] == 0.f);
+            }
             if (kind == E::Switch) {
                 assert(f[24] <= 1.20f && f[25] <= 1.18f);
                 assert(1.f + (f[24] - 1.f) * 1.5f <= 1.30f);
@@ -149,6 +155,47 @@ void switchMotion() {
     assert(!d.step(0, 1, E::Release) && d.f[0] == 1 && d.f[10] == 15);
 }
 
+void buttonPulse() {
+    Driver d(E::Button);
+    assert(!d.step(0.f, 1.f, E::Release));
+    assert(d.f[0] == .5f && d.f[24] == 1.f && d.f[10] == 15);
+    // Both down and up can have arrived before the next display frame.
+    assert(d.step(0.f, .1f, E::Tap));
+    assert(d.step(.032f, .9f, E::Release));
+    assert(d.f[0] == .5f && d.f[31] == 0.f && d.f[24] > 1.03f);
+    assert(d.f[3] > 0.f && d.f[8] > .25f && d.f[10] == 12);
+    assert(d.step(.096f, .5f, E::Release));
+    assert(d.f[3] < 0.f && d.f[8] > 0.f && d.f[31] == 0.f);
+    const float width = d.f[24], speed = d.f[3];
+    assert(d.step(0.f, .5f, E::Tap));
+    assert(d.f[24] == width && d.f[3] == speed);
+    d.settle(.1f, E::Release);
+    assert(d.f[0] == .5f && d.f[24] == 1.f && d.f[8] == 0.f);
+    d.settle(.5f, E::Drag);
+    assert(near(d.f[24], 1.11f) && d.f[8] == 0.f && d.f[3] == 0.f);
+    assert(d.step(.02f, .5f, E::Cancel) && d.f[24] < 1.11f);
+    d.settle(.5f, E::Release);
+}
+
+void buttonDrag() {
+    Driver d(E::Button);
+    d.settle(.5f, E::Drag);
+    assert(d.step(.02f, 1.f, E::Drag));
+    assert(d.f[0] > .5f && d.f[3] > 0.f && d.f[31] > 0.f && d.f[8] > 0.f);
+    const float x = d.f[0], speed = d.f[3];
+    assert(d.step(0.f, 0.f, E::Drag) && d.f[0] == x && d.f[3] == speed);
+    assert(d.step(.02f, 0.f, E::Drag) && d.f[3] < 0.f && d.f[31] < 0.f);
+    d.settle(-3.f, E::Drag);
+    assert(d.f[22] == 0.f && d.f[8] == 0.f && d.f[31] == 0.f);
+    d.settle(.9f, E::Cancel);
+    assert(d.f[22] == .5f && d.f[24] == 1.f);
+    d.step(.04f, .9f, E::Drag);
+    assert(!d.step(0.f, .9f, E::Drag, true));
+    assert(d.f[0] == .5f && d.f[1] == 0.f && d.f[2] == 0.f && d.f[31] == 0.f);
+    assert(!d.step(.015f, 0.f, E::Tap, true) && d.f[8] == 0.f && d.f[24] == 1.f);
+    d.settle(0.f, E::Release);
+}
+
 void reducedMotionAndReset() {
     Driver d(E::Navigation);
     d.step(.05f, 2, E::Tap);
@@ -162,8 +209,8 @@ void reducedMotionAndReset() {
     assert(!d.step(0, .67f, E::Release) && d.f[0] == .67f && d.f[10] == 15);
 }
 
-void timing() {
-    Driver a(E::Navigation), b(E::Navigation), c(E::Navigation);
+void timing(int kind) {
+    Driver a(kind), b(kind), c(kind);
     a.step(0, 2, E::Tap); b.step(0, 2, E::Tap); c.step(0, 2, E::Tap);
     // Compare equal wall time at 60 / 90 / 120 Hz, including the pulse cutoff.
     for (int i = 0; i < 12; ++i) {
@@ -241,9 +288,9 @@ void robustInputs() {
     d.step(.02f, __builtin_nanf(""), 99, true);
     assert(d.f[0] == 0);
     unsigned seed = 1;
-    for (int i = 0; i < 24000; ++i) {
+    for (int i = 0; i < 32000; ++i) {
         seed = seed * 1664525u + 1013904223u;
-        d.kind = (i / 250) % 3;
+        d.kind = (i / 250) % 4;
         const float target = static_cast<float>(seed % 3000) / 1000.f - .5f;
         const float dt = static_cast<float>((seed >> 20) % 128) / 1000.f;
         d.step(dt, target, (seed >> 15) & 3, (i % 29) == 0);
@@ -257,12 +304,15 @@ int main() {
     sliderMotion();
     switchMotion();
     reducedMotionAndReset();
-    timing();
+    buttonPulse();
+    buttonDrag();
+    timing(E::Navigation);
+    timing(E::Button);
     liquidReversal(E::Navigation);
     liquidReversal(E::Slider);
     liquidReversal(E::Switch);
     directionalSymmetry();
     robustInputs();
-    puts("MRE host tests passed (11 groups including 24,000 mixed input frames)");
+    puts("MRE host tests passed (14 groups including 32,000 mixed input frames)");
     return 0;
 }

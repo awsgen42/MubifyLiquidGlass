@@ -54,6 +54,51 @@ class WindowSamplesTest {
             trialBackend(MreRenderer.Canvas, MreRenderer.Canvas, MreRenderer.Vulkan))
     }
 
+    @Test fun buttonComparisonRequiresFreshReportsFromBothButtonsOnly() {
+        val counters = ControlCounters()
+        val window = Reading(60.0, 300, 16.7, 0)
+        val mode = MreRenderer.Vulkan
+        repeat(4) { counters.sliderFrame(mode) }
+        val start = System.nanoTime()
+        repeat(4) {
+            counters.navbarFrame(mode)
+            counters.sliderFrame(MreRenderer.Canvas)
+        }
+        fun read(backend: MreRenderer) =
+            counters.measured(window, backend, start, System.nanoTime() + 1L, buttons = true)
+        assertNull(read(mode))
+        assertNull(read(MreRenderer.Canvas))
+        repeat(4) { counters.sliderFrame(mode) }
+        val result = checkNotNull(read(mode))
+        assertNotNull(result.navbarHz)
+        assertNotNull(result.sliderHz)
+        assertNull(result.switchHz)
+        assertNull(counters.measured(window, mode, start, System.nanoTime() + 1L))
+        repeat(4) {
+            counters.switchFrame(mode)
+            counters.navbarFrame(MreRenderer.Fallback)
+            counters.sliderFrame(MreRenderer.Fallback)
+        }
+        assertNull(read(MreRenderer.Fallback))
+        assertNull(checkNotNull(read(mode)).switchHz)
+    }
+
+    @Test fun buttonsIgnoreInactiveSwitchButRejectMixedOrFallbackBackends() {
+        for (mode in listOf(MreRenderer.Canvas, MreRenderer.Vulkan)) {
+            for (inactive in MreRenderer.values()) {
+                assertEquals(mode, trialBackend(mode, mode, inactive, buttons = true))
+                assertEquals(MreRenderer.Starting,
+                    trialBackend(mode, MreRenderer.Starting, inactive, buttons = true))
+                assertEquals(MreRenderer.Fallback,
+                    trialBackend(MreRenderer.Fallback, mode, inactive, buttons = true))
+                assertEquals(MreRenderer.Fallback,
+                    trialBackend(mode, MreRenderer.Fallback, inactive, buttons = true))
+            }
+        }
+        assertEquals(MreRenderer.Starting, trialBackend(MreRenderer.Vulkan,
+            MreRenderer.Canvas, MreRenderer.Fallback, buttons = true))
+    }
+
     @Test fun switchAlternatesEveryHalfSecondOnBothBackends() {
         for (step in 0L..9L) {
             val start = step * 500_000_000L

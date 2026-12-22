@@ -14,7 +14,7 @@ final class NativeBridge {
 
 public final class NativeBridgeSmoke {
     private static final NativeBridge jni = new NativeBridge();
-    private static final int NAV = 0, SLIDER = 1, SWITCH = 2;
+    private static final int NAV = 0, SLIDER = 1, SWITCH = 2, BUTTON = 3;
     private static final int RELEASE = 0, HOLD = 1, TAP = 2, CANCEL = 3;
     private static final float[] frame = new float[32];
 
@@ -58,10 +58,12 @@ public final class NativeBridgeSmoke {
         ByteBuffer nav = ByteBuffer.allocateDirect(size);
         ByteBuffer slider = ByteBuffer.allocateDirect(size);
         ByteBuffer toggle = ByteBuffer.allocateDirect(size);
+        ByteBuffer button = ByteBuffer.allocateDirect(size);
         jni.initialize(nav, 1, .65f);
         jni.initialize(slider, 0, .65f);
         jni.initialize(toggle, 0, 0f);
-        rejected(() -> jni.advance(toggle, 0f, 3, 1f, RELEASE, false, frame));
+        jni.initialize(button, 0, .87f);
+        rejected(() -> jni.advance(button, 0f, 4, 1f, RELEASE, false, frame));
         rejected(() -> jni.advance(toggle, 0f, SWITCH, 1f, 4, false, frame));
         rejected(() -> jni.advance(nav, 0f, NAV, 1f, RELEASE, false, new float[31]));
         rejected(() -> jni.advance(nav, 0f, NAV, 1f, RELEASE, false, null));
@@ -84,6 +86,17 @@ public final class NativeBridgeSmoke {
         settle(toggle, SWITCH, 1f, CANCEL);
         check(!jni.advance(toggle, 0f, SWITCH, .375f, RELEASE, true, frame)
             && frame[0] == 0f && frame[8] == 0f && frame[24] == 1f, "Switch snap failed");
+        check(!step(button, BUTTON, .87f, RELEASE) && frame[0] == .5f,
+            "Button must start centered");
+        check(step(button, BUTTON, .5f, TAP) && frame[8] > 0f && frame[24] == frame[25],
+            "Centered tap did not drive radial motion");
+        settle(button, BUTTON, .5f, RELEASE);
+        settle(button, BUTTON, .85f, HOLD);
+        check(frame[24] > 1f && frame[8] == 0f, "Held button left stale prism");
+        settle(button, BUTTON, .5f, CANCEL);
+        check(frame[24] == 1f && frame[31] == 0f, "Cancelled button did not return");
+        check(!jni.advance(button, 0f, BUTTON, .15f, HOLD, true, frame) &&
+            frame[0] == .5f && frame[8] == 0f && frame[24] == 1f, "Reduced button still moving");
         System.out.println("PASS NativeBridge JNI smoke (" + size + " bytes per engine)");
     }
 }

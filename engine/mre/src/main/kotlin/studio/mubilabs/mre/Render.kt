@@ -57,6 +57,12 @@ private class GlassInk {
     val lip = Brush.verticalGradient(
         0f to white.copy(.68f), .18f to white.copy(.24f), 1f to clear, startY = 0f, endY = 12f
     )
+    private fun backing(ink: Color, opacity: Float) = Brush.verticalGradient(
+        0f to ink.copy(.14f), .27f to ink.copy(opacity),
+        .73f to ink.copy(opacity), 1f to ink.copy(.14f), startY = -1f, endY = 1f
+    )
+    val buttonDay = backing(white,.49f)
+    val buttonNight = backing(shadow,.58f)
     val capX = FloatArray(17) { cos(it * Math.PI / 32).toFloat() }
     val capY = FloatArray(17) { sin(it * Math.PI / 32).toFloat() }
 }
@@ -514,5 +520,40 @@ private fun DrawScope.lens(
         val angle = (if (side == 0) 197f else 12f) + 9f * gleam
         drawArc(white, angle, 42f + 14f*lift, false, arc, arcSize,
             alpha = .74f + .24f*lift, style = ink.glint)
+    }
+}
+
+// A button is a single raised lens. Compose paints the icon or text later,
+// so the refraction and color split only affect the artwork.
+internal fun DrawScope.drawMreButton(frame: FloatArray, dark: Boolean, backdrop: BackdropFrame?) {
+    val d = density
+    val width = size.width / d
+    if (width <= 24f || frame[LENS + 3] <= 0f) return
+    val ink = inkCache.get()!!
+    val cx = width*.5f + (frame[LENS + 1] - .5f)*4f
+    val y = -1.2f*frame[2]
+    val half = minOf((width - 16f)*.5f*frame[LENS + 3], width*.5f - 3.5f)
+    val h = 22f*frame[LENS + 4]
+    val slope = .08f*frame[31]/half
+    val path = ink.shape(half,h,slope)
+    translate(left = d*cx, top = center.y + d*y) {
+        scale(d,d,pivot=Offset.Zero) {
+            val backing = if (dark) shadow else white
+            if (backdrop != null) {
+                ink.mesh.draw(this,backdrop,cx,y,half,h,frame,dark,false,path,slope)
+                // Center-weighted neutral backing with a clear shoulder.
+                val canvas = drawContext.canvas.nativeCanvas
+                val save = canvas.save()
+                canvas.clipPath(path.asAndroidPath())
+                scale(half,h,pivot=Offset.Zero) {
+                    drawRect(if (dark) ink.buttonNight else ink.buttonDay,
+                        Offset(-1f,-1.12f), Size(2f,2.24f))
+                }
+                canvas.restoreToCount(save)
+            } else {
+                drawPath(path,backing,alpha=if (dark) .60f else .50f)
+            }
+            lens(ink,half,h,frame,dark,false,slope)
+        }
     }
 }

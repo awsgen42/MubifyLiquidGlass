@@ -6,6 +6,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import studio.mubilabs.mre.MreSwitch
@@ -35,7 +38,152 @@ class MreDemoTest {
         hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
     )
 
+    @Test fun buttonsChangeOneScenePerTapAndKeepIndividualFavorites() = with(ui) {
+        tab("Buttons").assertIsSelected()
+        val next = onNodeWithText("Next scene").assertIsDisplayed().assertHasClickAction()
+        val heart = onNodeWithContentDescription("Add favorite").assertHasClickAction()
+        val y = next.fetchSemanticsNode().boundsInWindow.center.y
+        capture("buttons",y)
+        heart.performTouchInput { click(center) }
+        onNodeWithContentDescription("Remove favorite").assertExists()
+        onNodeWithText("1 saved").assertExists()
+        next.performTouchInput { click(center) }
+        onNodeWithText("Sunward").assertIsDisplayed()
+        heart.performClick()
+        onNodeWithText("2 saved").assertExists()
+        capture("sunward",y)
+        next.performClick()
+        onNodeWithText("Afterglow").assertIsDisplayed()
+        heart.assertExists()
+        onNodeWithContentDescription("Switch to dark theme").performClick()
+        capture("afterglow",y)
+        next.performClick()
+        onNodeWithText("Blue hour").assertIsDisplayed()
+        onNodeWithContentDescription("Remove favorite").performClick()
+        onNodeWithText("1 saved").assertExists()
+        tab("Journal").performClick()
+        tab("Buttons").performClick()
+        onNodeWithText("1 saved").assertExists()
+        onAllNodesWithText("Canvas").assertCountEquals(2)
+        onNodeWithText("Compare Vulkan and Canvas").performScrollTo().assertIsNotEnabled()
+        onNodeWithText("Both buttons need Vulkan. Toggle rendering to retry.").assertExists()
+        Unit
+    }
+
+    @Test fun scrollingAcrossTheButtonDoesNotActivateIt() = with(ui) {
+        onNodeWithText("Next scene").performTouchInput {
+            swipe(center, center - Offset(163f,0f),320)
+        }
+        onNodeWithText("Blue hour").assertIsDisplayed()
+        onNodeWithContentDescription("Add favorite").performTouchInput {
+            swipe(center,center-Offset(0f,220f),300)
+        }
+        onNodeWithText("0 saved").assertExists()
+        Unit
+    }
+
+    @Test fun heldActionsExpandWithoutMovingTargetsOrFiringOnCancel() = with(ui) {
+        for ((label,node) in listOf("pill" to onNodeWithText("Next scene"),
+            "heart" to onNodeWithContentDescription("Add favorite"))) {
+            val bounds=node.fetchSemanticsNode().boundsInWindow
+            val before=capture("rest-"+label,bounds.center.y)
+            mainClock.autoAdvance=false
+            try {
+                node.performTouchInput { down(center) }
+                mainClock.advanceTimeBy(450)
+                waitForIdle()
+                val held=capture("hold-"+label,bounds.center.y)
+                val width=activity.window.decorView.width
+                val rows=before.size/width
+                val px=activity.resources.displayMetrics.density
+                val changed = held.indices.count {
+                    val dy=kotlin.math.abs(it / width - rows/2)
+                    dy>21*px && dy<27*px && it%width > bounds.left &&
+                        it%width < bounds.right && held[it]!=before[it]
+                }
+                assertTrue("No visible expansion for "+label, changed>20)
+                assertEquals(bounds,node.fetchSemanticsNode().boundsInWindow)
+                node.performTouchInput { cancel() }
+                mainClock.advanceTimeBy(1200)
+            } finally {
+                mainClock.autoAdvance=true
+            }
+            onNodeWithText("Blue hour").assertIsDisplayed()
+            onNodeWithText("0 saved").assertIsDisplayed()
+        }
+    }
+
+    @Test fun buttonPresetsRefractTheImageAndRespectReducedMotion() = with(ui) {
+        val button=onNodeWithText("Next scene")
+        val heart=onNodeWithContentDescription("Add favorite")
+        val y=button.fetchSemanticsNode().boundsInWindow.center.y
+        onNodeWithText("Clear").performClick()
+        val first=capture("clear",y)
+        onNodeWithText("Vivid").performClick()
+        val second=capture("prism",y)
+        val w=activity.window.decorView.width
+        for (node in listOf(button,heart)) {
+            val bounds=node.fetchSemanticsNode().boundsInWindow
+            val changed=first.indices.count {
+                it%w>bounds.left && it%w<bounds.right && first[it]!=second[it]
+            }
+            assertTrue("Lens did not respond to the preset",changed>100)
+        }
+        onNodeWithText("Reduce motion").performScrollTo().performClick()
+        onNodeWithText("Vulkan rendering").performScrollTo().performClick().assertIsOff()
+        button.performScrollTo()
+        val center=button.fetchSemanticsNode().boundsInWindow.center.y
+        val still=capture("reduced",center)
+        mainClock.autoAdvance=false
+        try {
+            button.performTouchInput { down(this.center) }
+            mainClock.advanceTimeBy(400)
+            val held=capture("reduced-hold",center)
+            assertTrue("Reduced motion changed the button",still.contentEquals(held))
+            button.performTouchInput { up() }
+            mainClock.advanceTimeBy(100)
+        } finally {
+            mainClock.autoAdvance=true
+        }
+        onNodeWithText("Sunward").assertExists()
+        Unit
+    }
+
+    @OptIn(ExperimentalTestApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
+    @Test fun disabledButtonAndIconIgnoreTapsAndKeyboardActivationIsSingle() = with(ui) {
+        val active=mutableStateOf(false)
+        var count=0
+        lateinit var input: InputModeManager
+        runOnUiThread {
+            activity.setContent {
+                input=LocalInputModeManager.current
+                androidx.compose.foundation.layout.Column {
+                    studio.mubilabs.mre.MreButton("Open", { count++ },enabled=active.value,
+                        preferVulkan=false)
+                    studio.mubilabs.mre.MreIconButton("Star", { count++ },enabled=active.value,
+                        preferVulkan=false) { }
+                }
+            }
+        }
+        val button=onNodeWithText("Open")
+        val icon=onNodeWithContentDescription("Star")
+        button.assertIsNotEnabled().performTouchInput { click(center) }
+        icon.assertIsNotEnabled().performTouchInput { click(center) }
+        runOnIdle {
+            assertEquals(0,count)
+            // Clickable can receive keyboard focus after leaving touch mode.
+            input.requestInputMode(InputMode.Keyboard)
+            active.value=true
+        }
+        button.assertIsEnabled().performSemanticsAction(SemanticsActions.RequestFocus)
+        button.assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        runOnIdle { assertEquals(1,count) }
+        icon.assertIsEnabled().performClick()
+        runOnIdle { assertEquals(2,count) }
+    }
+
     @Test fun switchingBackendsPreservesAllControlsOnASoftwareHost() = with(ui) {
+        ui.onNodeWithText("Journal").performClick()
         val render = onNodeWithText("Vulkan rendering")
         if (!render.isDisplayed()) render.performScrollTo()
         render.assertIsOn()
@@ -73,6 +221,7 @@ class MreDemoTest {
     }
 
     @Test fun scrollMovesTheJournalBehindStationaryControls() = with(ui) {
+        ui.onNodeWithText("Journal").performClick()
         val panel = onNodeWithTag("moving-stage")
         val lens = tab("Search")
         val slider = onNodeWithContentDescription("Intensity")
@@ -149,6 +298,7 @@ class MreDemoTest {
         toggle.performTouchInput { click(center) }
         toggle.assertIsOn()
         onNodeWithContentDescription("Reset controls").performClick()
+        onNodeWithText("Journal").performClick()
         onNodeWithText("Auto pan").assertIsOff()
         onNodeWithText("Patterns").performClick()
         toggle.assertIsOff()
@@ -156,6 +306,7 @@ class MreDemoTest {
     }
 
     @Test fun panSwitchStartsScrollingAndManualPanStopsIt() = with(ui) {
+        ui.onNodeWithText("Journal").performClick()
         val toggle = onNodeWithText("Auto pan")
         val stage = onNodeWithTag("moving-stage")
         val y = toggle.fetchSemanticsNode().boundsInWindow.center.y
@@ -181,7 +332,7 @@ class MreDemoTest {
         Unit
     }
 
-    @OptIn(ExperimentalTestApi::class)
+    @OptIn(ExperimentalTestApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
     @Test fun standaloneRtlSwitchHonorsDragKeyboardAndOwner() = with(ui) {
         val state = mutableStateOf(false)
         val requests = mutableListOf<Boolean>()
@@ -233,6 +384,7 @@ class MreDemoTest {
     }
 
     @Test fun swipeAndTapSelectOneTabAtATime() {
+        ui.onNodeWithText("Journal").performClick()
         val search = tab("Search").assertIsSelected()
         val profile = tab("Profile").assertIsNotSelected()
         val travel = profile.fetchSemanticsNode().boundsInRoot.center -
@@ -246,6 +398,7 @@ class MreDemoTest {
     }
 
     @Test fun sliderAcceptsTouchAndAccessibilityInputWithMotionReduced() {
+        ui.onNodeWithText("Journal").performClick()
         val slider = ui.onNodeWithContentDescription("Intensity")
         fun progress() = slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
         assertEquals(0f..1f, progress().range)
@@ -285,6 +438,7 @@ class MreDemoTest {
     }
 
     @Test fun liftRedrawsBothEdgesWithoutMovingHitTargetsAndCancelKeepsSearch() {
+        ui.onNodeWithText("Journal").performClick()
         val search = tab("Search").assertIsDisplayed().assertIsSelected()
         val bounds = search.fetchSemanticsNode().boundsInWindow
         val rest = capture("light", bounds.center.y)

@@ -1,8 +1,8 @@
-# Mubify Render Engine · Phase 06
+# Mubify Render Engine · Phase 07
 
-[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-06/engine/downloads/MRE-Phase06-APK.zip) · [Source, previews and guide](engine/) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-07/engine/downloads/MRE-Phase07-APK.zip) · [Source, previews and guide](engine/) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-By MubiLabs. MreSwitch joins the navigation bar and slider. Try the refractive switch on your artwork and compare Vulkan with Canvas across all three controls.
+By MubiLabs. Press and hold MreButton and MreIconButton over three interactive panoramas. Compare their Vulkan and Canvas rendering in MRE Lab 07.
 
 ---
 

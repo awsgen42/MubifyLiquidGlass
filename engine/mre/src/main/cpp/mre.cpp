@@ -84,15 +84,16 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
     if (!out) return false;
     const bool nav = kind == Navigation;
     const bool toggle = kind == Switch;
-    if (!nav && !toggle) kind = Slider;
+    const bool button = kind == Button;
+    if (!nav && !toggle && !button) kind = Slider;
     if (kind_ != kind) {
         kind_ = kind;
         phase_ = Release;
         pulse_ = coast_ = 0.f;
-        flow_.gain = nav ? .095f : (toggle ? .12f : .18f);
+        flow_.gain = nav ? .095f : (toggle || button ? .12f : .18f);
         flow_.clear();
         const float seed = toggle ? (seedValue_ >= .5f ? 1.f : 0.f) : seedValue_;
-        position_.snap(nav ? seedTab_ : seed);
+        position_.snap(nav ? seedTab_ : (button ? .5f : seed));
         expansion_.snap(0.f);
         lift_.snap(0.f);
         first_ = true;
@@ -105,6 +106,7 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
     // when a switch crosses halfway, reverses direction or leaves the finger.
     if (nav && !held) target = static_cast<float>(static_cast<int>(target + .5f));
     if (toggle && !held) target = target >= .5f ? 1.f : 0.f;
+    if (button && (!held || reduced)) target = .5f;
 
     if (phase == Cancel || reduced || held) {
         pulse_ = coast_ = 0.f;
@@ -174,18 +176,28 @@ bool Engine::Layer::place(const Layer* parent, float offsetX, float offsetY,
 void Engine::emit(float* out, bool reduced) noexcept {
     const bool nav = kind_ == Navigation;
     const bool toggle = kind_ == Switch;
+    const bool button = kind_ == Button;
     const float distance = position_.x;
     const float expansion = unit(expansion_.x);
-    const float speed = flow_.speed(position_.v);
+    const float lateral = flow_.speed(position_.v);
+    // An on-axis press still moves the rim. Let the growing and shrinking
+    // aperture steer the split, without tilting the highlight or moving
+    // the lens sideways. Ignore spring overshoot beyond the size limits.
+    const float radial = button && expansion > 0.f && expansion < 1.f ?
+        .055f * expansion_.v : 0.f;
+    const float speed = clamp(lateral + radial, -1.f, 1.f);
     const float travel = absf(speed);
-    const float load = .25f * travel + .75f * flow_.strain;
+    const float load = .25f * absf(lateral) + .75f * flow_.strain;
     const float baseLift = unit(lift_.x);
     const float lift = baseLift + .42f * load * baseLift * (1.f - baseLift);
-    const float shear = (.25f * speed + .75f * flow_.direction) * lift;
+    const float shear = (.25f * lateral + .75f * flow_.direction) * lift;
     const float strain = load * lift;
-    // Leave headroom for a 1.5x stretch setting in the compact switch surface.
-    const float sx = 1.f + expansion * (nav ? .25f : (toggle ? .13f : .14f)) + .068f * strain;
-    const float sy = 1.f + expansion * (nav ? .30f : (toggle ? .175f : .20f)) - .032f * strain * expansion;
+    // A circular icon and a pill share one isotropic pressure response.
+    // Leave headroom for the 1.5x stretch setting in compact surfaces.
+    const float sx = button ? 1.f + .11f * expansion :
+        1.f + expansion * (nav ? .25f : (toggle ? .13f : .14f)) + .068f * strain;
+    const float sy = button ? sx :
+        1.f + expansion * (nav ? .30f : (toggle ? .175f : .20f)) - .032f * strain * expansion;
     const float depth = nav ? (.025f * expansion + .022f * strain) : 0.f;
     const float refraction = unit(.54f + .32f * lift + .14f * strain);
     // The elastic shape can lag. The color split must stop at zero velocity
@@ -193,7 +205,7 @@ void Engine::emit(float* out, bool reduced) noexcept {
     const float split = reduced ? 0.f :
         unit(lift * travel * (1.48f - .48f * travel) * unit(travel * 20.f));
     const float center = nav ? (distance + .5f) / 3.f : distance;
-    const float fill = nav ? 0.f : distance;
+    const float fill = nav || button ? 0.f : distance;
 
     // Resolve the retained tree in paint order. The ink is fixed to the rail
     // for navigation and follows the lens for the slider's highlight.

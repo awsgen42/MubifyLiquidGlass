@@ -3,7 +3,7 @@ layout(location = 0) out vec4 color;
 
 // All six records are updated together from one native frame.
 layout(push_constant, std430) uniform Frame {
-    vec4 view;   // extent in pixels, density, kind (0 navigation, 1 slider, 2 switch)
+    vec4 view;   // extent in pixels, density, kind (0 navigation, 1 slider, 2 switch, 3 button)
     vec4 state;  // logical position, expansion, optical lift, signed velocity
     vec4 form;   // base optical power, zoom delta, inward depth, refraction
     vec4 light;  // dispersion, directional flex, dark mode, slider fill
@@ -113,29 +113,31 @@ void main() {
     vec2 extent = pc.view.xy / density;
     float width = extent.x;
     bool nav = pc.view.w < 0.5;
-    bool toggle = pc.view.w > 1.5;
+    bool button = pc.view.w > 2.5;
+    bool toggle = pc.view.w > 1.5 && !button;
     bool dark = pc.light.z > 0.5;
     float aa = 0.65 / density;
     color = vec4(0.0);
-    if (width <= (nav ? 30.0 : toggle ? 56.0 : 72.0) || min(pc.lens.z, pc.lens.w) <= 0.0) return;
+    if (width <= (nav ? 30.0 : button ? 24.0 : toggle ? 56.0 : 72.0) || min(pc.lens.z, pc.lens.w) <= 0.0) return;
 
     // Coordinates are dp, with Y measured from the midline of the surface.
     vec2 p = gl_FragCoord.xy / density - vec2(0.0, extent.y * 0.5);
     float rx = nav ? min((width - 10.0) * pc.lens.z * 0.5, width * 0.5 - 2.0)
+                   : button ? min((width - 16.0) * pc.lens.z * 0.5, width * 0.5 - 3.5)
                    : (toggle ? 18.0 : 27.0) * pc.lens.z;
-    float ry = (nav ? 34.0 : toggle ? 15.0 : 18.0) * pc.lens.w;
+    float ry = (nav ? 34.0 : button ? 22.0 : toggle ? 15.0 : 18.0) * pc.lens.w;
     float cx = nav ? clamp(5.0 + (width - 10.0) * pc.lens.x, rx + 2.0, width - rx - 2.0)
-                   : toggle ? width * 0.5 + (pc.lens.x - 0.5) * 28.0
+                   : (toggle || button) ? width * 0.5 + (pc.lens.x - 0.5) * (button ? 4.0 : 28.0)
                    : 36.0 + (width - 72.0) * pc.lens.x;
     float lift = pc.state.z;
     float flex = pc.light.y;
-    float cy = (pc.lens.y - 0.5) * (nav ? 68.0 : toggle ? 30.0 : 36.0)
+    float cy = button ? -1.2 * lift : (pc.lens.y - 0.5) * (nav ? 68.0 : toggle ? 30.0 : 36.0)
                - (nav ? 0.0 : toggle ? 1.2 : 1.65) * lift;
     vec2 local = p - vec2(cx, cy);
 
     // The leading side swells and the trailing side contracts. The signed
     // velocity is spring-driven, so a reversal passes through a symmetric lens.
-    float slope = (nav ? 0.115 : toggle ? 0.125 : 0.145) * flex / rx;
+    float slope = (nav ? 0.115 : button ? 0.08 : toggle ? 0.125 : 0.145) * flex / rx;
     float aspect = 1.0 + slope * clamp(local.x, -rx, rx);
     vec2 q = vec2(local.x, local.y / aspect);
     float radius = min(rx, ry);
@@ -144,7 +146,7 @@ void main() {
     float distanceToAxis = length(delta);
     float sd = distanceToAxis - radius;
     if (sd > 8.0) {
-        color = material(p, width, cx, rx, aa);
+        if (!button) color = material(p, width, cx, rx, aa);
         return;
     }
 
@@ -164,7 +166,10 @@ void main() {
     float flow = 0.93 + 0.14 * lift + 0.12 * normal.x * flex;
     vec2 ray = normal * (bend * pc.form.w * flow);
     vec2 projected = p + ray * (nav ? 6.2 : 3.5) * inside;
-    vec4 c = material(projected, width, cx, rx, aa);
+    // Buttons have a single optical surface. Its neutral backing stays
+    // translucent when composed directly on the host without a texture.
+    vec4 c = button ? over(vec4(0.0), dark ? ink : white, inside * (dark ? 0.60 : 0.50))
+                    : material(projected, width, cx, rx, aa);
     // Transmit the scene through the thumb, even without a bound bitmap.
     // Attenuate premultiplied color and alpha together at the contour.
     if (toggle) c *= mix(1.0, 0.42, inside);
@@ -189,12 +194,18 @@ void main() {
         // navigation rail. Keep a neutral backing under the fixed glyphs
         // only when the wallpaper would otherwise compete with them.
         vec4 cover = c;
-        if (nav) {
+        if (nav || button) {
             float luma = dot(scene, vec3(0.2126, 0.7152, 0.0722));
             float risk = dark ? smoothstep(0.24, 0.82, luma)
                               : 1.0 - smoothstep(0.24, 0.82, luma);
-            float center = 1.0 - smoothstep(0.32, 0.92, abs(local.x) / rx);
-            cover *= 0.16 + (1.0 - edge) * (0.08 + 0.58 * center * risk);
+            if (button) {
+                // Keep a clear rim. Raise the backing toward the center on
+                // high-contrast art behind the stationary Compose label.
+                cover *= 0.29 + (1.0 - edge) * (0.36 + 0.45 * risk);
+            } else {
+                float center = 1.0 - smoothstep(0.32, 0.92, abs(local.x) / rx);
+                cover *= 0.16 + (1.0 - edge) * (0.08 + 0.58 * center * risk);
+            }
         }
         vec3 through = cover.rgb + scene * (1.0 - cover.a);
         c = mix(c, vec4(through, 1.0), inside);

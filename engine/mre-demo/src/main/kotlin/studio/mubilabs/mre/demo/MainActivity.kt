@@ -28,6 +28,7 @@ import studio.mubilabs.mre.MreOptics
 import studio.mubilabs.mre.MreNavigation
 import studio.mubilabs.mre.MreSlider
 import studio.mubilabs.mre.MreSwitch
+import studio.mubilabs.mre.MreIconButton
 import studio.mubilabs.mre.MreRenderer
 import kotlin.math.roundToInt
 
@@ -60,10 +61,13 @@ internal fun Label(value: String, color: Color, size: Int, weight: FontWeight = 
 }
 
 @Composable
-private fun RoundAction(icon: String, name: String, ink: Color, paper: Color, action: () -> Unit) {
-    Box(Modifier.size(48.dp).clip(CircleShape).background(paper)
-        .semantics { contentDescription = name }.clickable(role = Role.Button, onClick = action),
-        contentAlignment = Alignment.Center) { Symbol(icon, ink, Modifier.size(23.dp)) }
+private fun RoundAction(icon: String, name: String, dark: Boolean, reduced: Boolean,
+                        tuning: MreOptics, action: () -> Unit) {
+    CompositionLocalProvider(LocalMreOptics provides tuning) {
+        MreIconButton(name, action, dark=dark, reducedMotion=reduced, preferVulkan=false) {
+            Symbol(icon,it,Modifier.size(22.dp))
+        }
+    }
 }
 
 @Composable
@@ -78,7 +82,10 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
     var switchBackend by remember { mutableStateOf(MreRenderer.Starting) }
     var grid by rememberSaveable { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var mode by remember { mutableIntStateOf(0) }
+    var mode by remember { mutableIntStateOf(3) }
+    val buttons = mode == 3
+    var cardIndex by rememberSaveable { mutableIntStateOf(0) }
+    var favorites by rememberSaveable { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf(false) }
     var photoError by remember { mutableStateOf<String?>(null) }
     val pick = rememberPhoto({
@@ -87,7 +94,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
         playing = false
         photoError = null
     }, { photoError = it })
-    val counters = remember { ControlCounters() }
+    val counters = remember(mode) { ControlCounters() }
     var trial by remember { mutableStateOf<Trial?>(null) }
     val running = trial != null
     val selected = trial?.tab ?: userTab
@@ -127,29 +134,29 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         Label("MRE Lab",ink,19,FontWeight.Bold, spacing=-.5f)
                         Label("By MubiLabs",muted,12,FontWeight.Medium)
                     }
-                    RoundAction("reset","Reset controls",ink,surface) {
+                    RoundAction("reset","Reset controls",dark,reduced,tuning) {
                         tuning=MreOptics()
                         userTab=1
                         userIntensity=.65f
                         reduced=false
                         preferGpu=true
                         grid=false
-                        mode=0
+                        mode=3
+                        cardIndex=0
                         playing=false
                         chosen=null
                         photoError=null
                     }
-                    Spacer(Modifier.width(8.dp))
                     RoundAction(if(dark)"day" else "night",
-                        if(dark)"Switch to light theme" else "Switch to dark theme",ink,surface,theme)
+                        if(dark)"Switch to light theme" else "Switch to dark theme",dark,reduced,tuning,theme)
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(accent,CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Label("PHASE 06",accent,11,FontWeight.Bold,spacing=1.6f)
+                    Label("PHASE 07",accent,11,FontWeight.Bold,spacing=1.6f)
                 }
-                Label("Glass in motion",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
+                Label(if(buttons) "Glass buttons" else "Glass in motion",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
                 Spacer(Modifier.height(14.dp))
             }
             if (!running) {
@@ -165,7 +172,13 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
             }
             CompositionLocalProvider(LocalMreOptics provides tuning) {
-                if (mode == 2) {
+                if (buttons) {
+                    Actions(cardIndex,favorites,
+                        { cardIndex = (cardIndex + 1) % titles.size },
+                        { favorites = favorites xor (1 shl cardIndex) },
+                        dark,reduced,vulkan,trial,counters,
+                        { navBackend=it }, { sliderBackend=it })
+                } else if (mode == 2) {
                     // Keep all three palettes resident for repeated tab changes.
                     val art = remember(dark,grid) {
                         if (grid) listOf(opticalGrid(dark,false)) else List(3) { ocean(it,dark) }
@@ -238,11 +251,11 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                             Label(it,ink,15,FontWeight.Medium)
                         }
                         Row(Modifier.fillMaxWidth().padding(end=12.dp,top=2.dp)) {
-                            Backend("Navbar",navBackend,muted,accent,Modifier.weight(1f))
-                            Backend("Slider",sliderBackend,muted,accent,Modifier.weight(1f))
-                            Backend("Switch",switchBackend,muted,accent,Modifier.weight(1f))
+                            Backend(if (buttons) "Button" else "Navbar",navBackend,muted,accent,Modifier.weight(1f))
+                            Backend(if (buttons) "Icon" else "Slider",sliderBackend,muted,accent,Modifier.weight(1f))
+                            if (!buttons) Backend("Switch",switchBackend,muted,accent,Modifier.weight(1f))
                         }
-                        if (vulkan && trialBackend(navBackend,sliderBackend,switchBackend) == MreRenderer.Fallback) {
+                        if (vulkan && trialBackend(navBackend,sliderBackend,switchBackend,buttons) == MreRenderer.Fallback) {
                             Label("Vulkan unavailable. Canvas is handling the affected controls.",muted,12,
                                 modifier=Modifier.padding(end=12.dp,top=10.dp))
                         }
@@ -250,7 +263,10 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            FpsPanel(dark, vulkan, navBackend, sliderBackend, switchBackend, reduced, counters) { trial = it }
+            key(mode) {
+                FpsPanel(dark, vulkan, navBackend, sliderBackend, switchBackend, reduced,
+                    counters, buttons) { trial = it }
+            }
         }
     }
 }

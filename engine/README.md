@@ -1,8 +1,33 @@
-# Mubify Render Engine · Phase 06
+# Mubify Render Engine · Phase 07
 
-**[Download MRE Lab 0.6.0 ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-06/engine/downloads/MRE-Phase06-APK.zip)** · [Checksums](downloads/SHA256SUMS) · [Phase 05](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-05/engine) · [Stable library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+**[Download MRE Lab 0.7.0 ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-07/engine/downloads/MRE-Phase07-APK.zip)** · [Checksums](downloads/SHA256SUMS) · [Phase 06](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-06/engine) · [Stable library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-By MubiLabs. This experimental Android 8+ demo runs independently of the stable v0.24 library and its Maven artifacts. Extract the ZIP and install the development-signed APK. It uses the Phase 05 app ID, `studio.mubilabs.mre.demo`.
+By MubiLabs. This experimental Android 8+ demo runs independently of the stable v0.24 library and its Maven artifacts. Extract the ZIP and install the development-signed APK. **MRE Lab 07** uses `studio.mubilabs.mre.demo.phase07` and a new debug signing certificate. It installs alongside Phase 06 and keeps its own data.
+
+## Glass buttons
+
+Open **Buttons**. Hold **Next scene** and watch the contour lines through the glass. Release it to move from Blue hour to Sunward to Afterglow. Tap the heart to mark a scene as a favorite for this demo session. Drag the image under the buttons to inspect their edges. Try **Clear** and **Vivid** to compare the same artwork with different optics.
+
+<img width="265" src="previews/phase07-buttons.png" alt="Blue hour with a refractive Next scene button and heart"> <img width="265" src="previews/phase07-afterglow.png" alt="Afterglow in dark mode with two saved scenes">
+
+The screenshots show the Canvas fallback in Robolectric. The [button components](mre/src/main/kotlin/studio/mubilabs/mre/MreButton.kt) use a native pressure spring, a stationary Compose label or icon and a transparent optical layer. A centered tap produces a short radial color split. A sustained press settles with the glass raised. A cancelled press returns to rest without invoking the action. Reduce motion keeps the controls interactive and removes the spring motion.
+
+```kotlin
+var saved by rememberSaveable { mutableStateOf(false) }
+MreBackdrop(bitmap = artwork, modifier = Modifier.fillMaxWidth().height(220.dp)) {
+    Row(Modifier.align(Alignment.Center)) {
+        MreButton(label = "Next scene", onClick = onNext)
+        MreIconButton(
+            contentDescription = if (saved) "Remove favorite" else "Add favorite",
+            onClick = { saved = !saved }
+        ) { ink ->
+            HeartIcon(filled = saved, color = ink)
+        }
+    }
+}
+```
+
+The host provides `artwork`, `onNext` and `HeartIcon`. The controls use 60 dp of layout height with a 44 dp resting glass surface. The extra space accommodates expansion without moving neighboring hit targets. See [Actions](mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/Actions.kt) for the complete demo. Each control accepts a Compose interaction source and reports its own renderer and frame callbacks.
 
 ## Glass switch
 
@@ -36,7 +61,7 @@ The optional trailing composable displays a label next to the switch. See [Stage
 
 ## Tune the glass
 
-The **Optics** panel lets you adjust each effect from 0% to 150% on both Vulkan and Canvas. Changes reach all three controls even when the springs are at rest.
+The **Optics** panel lets you adjust each effect from 0% to 150% on both Vulkan and Canvas. Changes reach all five controls even when the springs are at rest.
 
 | Control | What changes | Clear | Natural | Vivid |
 | --- | --- | ---: | ---: | ---: |
@@ -53,7 +78,7 @@ CompositionLocalProvider(
         refraction = 1.2f, magnification = 1f, prism = 0.8f, stretch = 1.1f
     )
 ) {
-    // Place MreSwitch, MreNavigation and MreSlider here.
+    // Place MRE buttons, switches, navigation and sliders here.
 }
 ```
 
@@ -71,12 +96,12 @@ Offscreen Vulkan captures on Mesa lavapipe. Each pair shows the same grid with b
 
 ## Measure your phone
 
-1. Turn off **Reduce motion** and tap **Compare Vulkan and Canvas**. Keep the app in the foreground. The demo waits for all three controls to confirm their backend. An unavailable Vulkan surface interrupts the comparison.
-2. Each pass has a one-second warmup and five seconds of the same timed gestures. The switch changes state every half second. The sequence runs Vulkan first, then Canvas. Both passes use a timed sweep independent of the live switch setting. The app restores the original controls after the run or cancellation.
+1. Turn off **Reduce motion** and tap **Compare Vulkan and Canvas**. Keep the app in the foreground. The demo waits for every measured control to confirm its backend. An unavailable Vulkan surface interrupts the comparison.
+2. Each pass has a one-second warmup and five seconds of the same timed gestures. In Buttons the two presses alternate every half second without invoking the actions. In the other tabs the switch changes state every half second alongside the navbar and slider. The sequence runs Vulkan first, then Canvas. Both passes use a timed sweep independent of the live switch setting. The app restores the original controls after the run or cancellation.
 3. **Window FPS** counts Android window frame reports within the measured interval. **P95** is the 95th percentile of the time between those frame timestamps. A tilde flags missed reports. Repeat the test if reports are missing.
 4. The separate control rates count TextureView updates for Vulkan and draw callbacks for Canvas. These are update rates. They cannot measure display scanout or GPU execution time. A stationary control can update less often than its window. Idle values clear automatically. On a software-only host the comparison is disabled.
 
-The **Reduce motion** and **Vulkan rendering** settings use Canvas switches. They stay available if a Vulkan surface fails. The FPS panel measures the switch on the artwork.
+The **Reduce motion** and **Vulkan rendering** settings use Canvas switches. They stay available if a Vulkan surface fails. The FPS panel measures only the controls on the artwork. Reset and theme buttons use Canvas to avoid allocating additional Vulkan surfaces.
 
 Compare builds on the same screen, refresh setting and power mode. A debug build carries overhead and one pair of runs cannot establish a general performance ranking.
 
@@ -123,7 +148,7 @@ MreBackdrop(bitmap = artwork, modifier = Modifier.fillMaxWidth()) {
 }
 ```
 
-The host supplies the artwork, state and TabIcon composable. The renderer samples the backdrop layer, excluding labels, icons, arbitrary sibling views and other windows. Without a backdrop the controls still render their rail, thumb, highlights and shadows.
+The host supplies the artwork, state and TabIcon composable. The renderer samples the backdrop layer, excluding labels, icons, arbitrary sibling views and other windows. Without a backdrop the shapes, highlights and shadows still render.
 
 ## Implementation
 
@@ -151,6 +176,6 @@ bash scripts/test-vulkan.sh
 ../gradlew :mre-demo:testDebugUnitTest -PmreTestLib="$PWD/build/host/libmre_phase02.so"
 ```
 
-The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders thirty images and checks backdrop sampling, magnification, edge bending and motion dispersion on all three controls. Android swapchain behavior, driver performance and actual refresh rates require device testing.
+The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders 52 frames and checks backdrop sampling, magnification, edge bending and motion dispersion on all five controls. Android swapchain behavior, driver performance and actual refresh rates require device testing.
 
 [MIT](../LICENSE) · MubiLabs

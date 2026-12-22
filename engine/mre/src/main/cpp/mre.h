@@ -6,28 +6,30 @@ namespace mre {
 class Engine {
 public:
     static constexpr int kFrameSize = 32;
-    enum Kind { Navigation = 0, Slider = 1, Switch = 2 };
+    enum Kind { Navigation = 0, Slider = 1, Switch = 2, Button = 3 };
     enum Phase { Release = 0, Drag = 1, Tap = 2, Cancel = 3 };
     enum LayerId { Rail, Fill, Lens, Foreground, LayerCount };
 
     Engine() noexcept { reset(0, 0.f); }
-    // Seed the first frame. Navigation uses tab, Slider and Switch use value.
+    // Seed the first frame. Navigation uses tab, Slider and Switch use value. Buttons start centered.
     void reset(int tab, float value) noexcept;
 
     // Input coordinates are logical (before layout-direction mirroring).
     // Navigation targets are 0..2, continuous during Drag. Slider targets are 0..1.
     // Switch targets are continuous 0..1 during Drag and binary otherwise.
+    // Button targets are finger positions in 0..1 during Drag. All other
+    // phases center the lens at 0.5. A button tap also drives radial motion.
     // Pass Tap for one frame, then Release. Cancel supplies the previous selection.
     // true requests another frame. Always present the last frame before sleeping.
     //
     // Write kFrameSize floats to out, owned and reused by the caller.
-    // [0..3]   position, expansion, optical lift, signed travel speed
+    // [0..3]   position, expansion, optical lift, signed speed (includes radial speed for buttons)
     // [4..8]   width/height scales, inward depth, refraction, dispersion
     // [9..10]  layer count and dirty bit mask (1 << LayerId)
     // [11..30] four ordered records { id, centerX, centerY, width, height }.
     //           Coordinates relative to the rail or thumb travel area.
-    //           Slider and Switch Lens and Foreground sizes multiply the nominal thumb size.
-    //           The Fill record is empty for navigation. Keep all four slots stable.
+    //           Slider, Switch and Button Lens and Foreground sizes multiply the base size.
+    //           The Fill record is empty for navigation and buttons. Keep all four slots stable.
     // [31]     signed directional deformation, -1..1. Briefly trails [3]
     //          during a reversal. Dispersion still follows current travel.
     bool step(float dtSeconds, int kind, float target, int phase,

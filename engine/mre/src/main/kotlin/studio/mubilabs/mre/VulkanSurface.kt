@@ -281,6 +281,7 @@ internal fun GlassSurface(scene: Scene, kind: Int, dark: Boolean, preferVulkan: 
                         NAV -> drawMreNav(frame, dark, art)
                         SLIDER -> drawMreSlider(frame, dark, art)
                         SWITCH -> drawMreSwitch(frame, dark, art)
+                        BUTTON -> drawMreButton(frame, dark, art)
                     }
                 }
                 if (state != MreRenderer.Starting) scene.onFrame?.invoke(state)
