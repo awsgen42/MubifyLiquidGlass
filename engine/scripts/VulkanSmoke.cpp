@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -582,6 +583,76 @@ void verifyButton(Offscreen& renderer, const Image& bands, const Image& grid, ui
     verifyDisplacement(smooth,ruled,hold);
     verifyOptics(renderer,grid,hold,pulse);
 }
+
+// Compare the same pose with and without the bound artwork. Along the
+// horizontal midline, only the optical aperture should gain opacity.
+Image verifyNavSpan(Offscreen& renderer, Push p, float center, float radius) {
+    const auto plain = renderer.draw(p);
+    p[22] = p[23] = 1;
+    const auto textured = renderer.draw(p);
+    int first = width, last = -1;
+    for (int x = 0; x < int(width); ++x) {
+        const auto i = width * (maxHeight/2) + x;
+        if (textured[i].a > plain[i].a + 5) {
+            first = std::min(first, x);
+            last = x;
+        }
+    }
+    check(first > 0 && last < int(width)-1 && first < last, "navigation aperture clipped or absent");
+    check(std::abs(first+.5f - (center-radius)) < 5 &&
+          std::abs(last+.5f - (center+radius)) < 5, "wrong rendered tab position or width");
+    return textured;
+}
+
+void verifyTabCount(Offscreen& renderer, const Image& bands, const Image& grid, int count) {
+    using E = mre::Engine;
+    Control bar(E::Navigation);
+    const float slot = (width - 20.f) / count;
+    Image initial;
+    for (int index = 0; index < count; ++index) {
+        bar.engine.reset(index, 0.f, count);
+        const auto idle = bar.sample(float(index), E::Release, 1);
+        check(idle[12] == 0 && std::abs(idle[16] - (index+.5f)/count) < .00001f &&
+              std::abs(idle[18] - 1.f/count) < .00001f, "invalid idle tab geometry");
+        // Independent of the geometry returned by the engine.
+        auto pixels = verifyNavSpan(renderer, idle, 10 + (index+.5f)*slot, slot*.5f);
+        if (!index) initial = std::move(pixels);
+    }
+
+    // Glide from the last tab toward the first. Check both the moving
+    // projection and the shader's clamp when pulled beyond the left end.
+    auto drag = bar.sample(0, E::Drag, 2, true);
+    check(drag[4] > 0 && drag[4] < count-1 && drag[7] < 0 && drag[12] > 0,
+          "cross-tab drag must carry velocity and dispersion");
+    const auto name = "nav-" + std::to_string(count);
+    auto aperture = [&](const Push& p) {
+        const float radius = (width - 20.f)*p[18]*.5f;
+        const float center = std::clamp(10.f + (width - 20.f)*p[16], radius+4, width-radius-4);
+        return verifyNavSpan(renderer, p, center, radius);
+    };
+    const auto moving = aperture(drag);
+    capture(moving, name+"-drag.ppm", true, &grid);
+    drag[22] = drag[23] = 1;
+    drag[12] = 0;
+    const auto clear = renderer.draw(drag);
+    unsigned split = 0;
+    for (size_t i=0; i<moving.size(); ++i) {
+        check(clear[i].a == moving[i].a, "moving prism changed tab coverage");
+        split += difference(clear[i],moving[i]) > 8;
+    }
+    check(split > 15, "moving tab lost its optical split");
+    const auto edge = bar.sample(-1, E::Drag, 60);
+    capture(aperture(edge), name+"-edge.ppm", false, &grid);
+    auto release = bar.sample(0, E::Release, 120);
+    release[22] = release[23] = 1;
+    const auto settled = renderer.draw(release);
+    check(!std::memcmp(initial.data(), settled.data(), settled.size()*sizeof(Pixel)),
+          "drag release must recover the first tab without residual distortion");
+    renderer.upload(bands);
+    verifyDisplacement(renderer.draw(release), settled, release);
+    renderer.upload(grid);
+    std::cout << name << ": all positions, drag, edge and recovery passed\n";
+}
 } // namespace
 
 int main() {
@@ -657,6 +728,7 @@ int main() {
     verifyOptics(renderer,grid,switchPush,toggle.sample(1,E::Drag,2));
     verifyButton(renderer,bands,grid,pillWidth);
     verifyButton(renderer,bands,grid,iconSize);
+    for (int tabs : {2, 4, 5}) verifyTabCount(renderer,bands,grid,tabs);
     std::cout << "PASS: " << renderer.renders
               << " offscreen frames, alpha, motion, projection and independent optics\n";
 }

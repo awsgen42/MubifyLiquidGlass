@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.vulkan.version" android:required="false" android:version="0x00400000"/>
-    <application android:icon="@mipmap/ic_launcher" android:label="MRE V2 Lab 02"
+    <application android:icon="@mipmap/ic_launcher" android:label="MRE V2 Lab 03"
         android:allowBackup="false" android:supportsRtl="true" android:theme="@style/MreTheme">
         <activity android:name="studio.mubilabs.mre.demo.MainActivity" android:exported="true">
             <intent-filter>

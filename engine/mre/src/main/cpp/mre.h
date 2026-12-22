@@ -13,10 +13,13 @@ public:
 
     Engine() noexcept { reset(0, 0.f); }
     // Seed the first frame. Navigation uses tab, Slider and Switch use value. Buttons start centered.
-    void reset(int tab, float value) noexcept;
+    void reset(int tab, float value, int tabCount = 3) noexcept;
 
     // Input coordinates are logical (before layout-direction mirroring).
-    // Navigation targets are 0..2, continuous during Drag. Slider targets are 0..1.
+    // Navigation targets are 0..tabCount-1, continuous during Drag.
+    // Drag accepts up to one extra slot of pull against the rail at either end.
+    // Supply release velocity in tabs/sec on the first Release frame only.
+    // Slider targets are 0..1.
     // Switch targets are continuous 0..1 during Drag and binary otherwise.
     // Button targets are finger positions in 0..1 during Drag. All other
     // phases center the lens at 0.5. A button tap also drives radial motion.
@@ -34,7 +37,7 @@ public:
     // [31]     signed directional deformation, -1..1. Briefly trails [3]
     //          during a reversal. Dispersion still follows current travel.
     bool step(float dtSeconds, int kind, float target, int phase,
-              bool reduced, float* out) noexcept;
+              bool reduced, float* out, float releaseVelocity = 0.f) noexcept;
 
 private:
     struct Flow {
@@ -50,9 +53,9 @@ private:
                    float w, float h, bool first) noexcept;
     };
     Layer tree_[LayerCount];
-    Spring position_, expansion_, lift_;
+    Spring position_, expansion_, lift_, edge_;
     Flow flow_;
-    float seedTab_, seedValue_, lastTarget_, pulse_, coast_;
+    float tabs_, seedTab_, seedValue_, lastTarget_, pulse_, coast_;
     float prevDepth_, prevRefraction_, prevSplit_, prevShear_, prevLift_;
     int kind_, phase_;
     bool first_;

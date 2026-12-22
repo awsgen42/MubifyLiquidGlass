@@ -217,7 +217,7 @@ private fun GlassInk.shape(half: Float, h: Float, slope: Float): Path {
     val path = silhouette
     path.reset()
     val radius = minOf(half,h)
-    if (abs(slope*half) < .0005f || half < h) {
+    if (abs(slope*half) < .0005f) {
         path.addRoundRect(RoundRect(-half,-h,half,h,CornerRadius(radius)))
         return path
     }
@@ -226,8 +226,10 @@ private fun GlassInk.shape(half: Float, h: Float, slope: Float): Path {
             val i = if (side == 0) j else 33-j
             val x = if (i < 17) -half + radius*(1f-capX[i])
                 else half - radius*(1f-capX[33-i])
-            val y = capY[if (i < 17) i else 33-i]*h*(1f+slope*x)
-            if (side == 0 && j == 0) path.moveTo(x,0f)
+            // A five-tab lens may be taller than it is wide. Include the
+            // straight sides between its end caps before applying the skew.
+            val y = ((h-radius) + capY[if (i < 17) i else 33-i]*radius)*(1f+slope*x)
+            if (side == 0 && j == 0) path.moveTo(x,-y)
             else path.lineTo(x, if (side == 0) -y else y)
         }
     }

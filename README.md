@@ -1,8 +1,8 @@
-# Mubify Render Engine · Phase 07
+# MubifyLiquidGlass V2 · Phase 03
 
-[Download MRE Lab ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-07/engine/downloads/MRE-Phase07-APK.zip) · [Source, previews and guide](engine/) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+**[LiquidLens and TabBar demo](engine/)** · [Compose API](engine/mre/src/main/kotlin/studio/mubilabs/mre/Controls.kt) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-By MubiLabs. Press and hold MreButton and MreIconButton over three interactive panoramas. Compare their Vulkan and Canvas rendering in MRE Lab 07.
+Open **Patterns** in **MRE V2 Lab 03**, choose two to five destinations and drag across the icons. Pull beyond Home or the last tab to compress the lens. Switch on Grid to see how the glass bends the lines. The instructions below cover the separate stable library.
 
 ---
 

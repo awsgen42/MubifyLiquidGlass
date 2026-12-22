@@ -27,6 +27,8 @@ internal fun ocean(palette: Int, night: Boolean): Bitmap {
     val colors = when (palette) {
         0 -> intArrayOf(0xFFACF8EF.toInt(), 0xFF29D6CA.toInt(), 0xFF1073AE.toInt())
         1 -> intArrayOf(0xFFB7F3FF.toInt(), 0xFF5CB9FF.toInt(), 0xFF3854DC.toInt())
+        3 -> intArrayOf(0xFFCECAFF.toInt(), 0xFFA99AEC.toInt(), 0xFF503CB4.toInt())
+        4 -> intArrayOf(0xFFFFF0BB.toInt(), 0xFFFFB45F.toInt(), 0xFFDA526A.toInt())
         else -> intArrayOf(0xFFFFE5BD.toInt(), 0xFFFF8399.toInt(), 0xFF8641DC.toInt())
     }
     val sky = if (night) intArrayOf(0xFF0C162D.toInt(), 0xFF173555.toInt(), 0xFF273F6C.toInt())

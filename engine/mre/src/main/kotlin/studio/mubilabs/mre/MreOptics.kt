@@ -33,7 +33,7 @@ val LocalMreOptics = compositionLocalOf { MreOptics() }
 // scale slots become base lens power and magnification delta. Resolved layer
 // bounds already contain the scales. Always start from the native pose to
 // prevent compounding when users change settings while a spring is at rest.
-internal fun MreOptics.project(kind: Int, raw: FloatArray, out: FloatArray) {
+internal fun MreOptics.project(kind: Int, raw: FloatArray, out: FloatArray, tabCount: Int = 3) {
     raw.copyInto(out)
     out[4] = raw[7]
     out[5] = magnification - 1f
@@ -42,7 +42,7 @@ internal fun MreOptics.project(kind: Int, raw: FloatArray, out: FloatArray) {
     out[8] = raw[8] * prism
     if (stretch == 1f) return
     val nav = kind == NAV
-    val baseWidth = if (nav) 1f / 3f else 1f
+    val baseWidth = if (nav) 1f / tabCount else 1f
     val baseHeight = if (nav) 58f / 68f else 1f
     out[24] = baseWidth + (raw[24] - baseWidth) * stretch
     out[25] = baseHeight + (raw[25] - baseHeight) * stretch

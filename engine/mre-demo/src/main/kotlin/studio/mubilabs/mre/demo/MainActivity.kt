@@ -32,7 +32,7 @@ import studio.mubilabs.mre.MreIconButton
 import studio.mubilabs.mre.MreRenderer
 import kotlin.math.roundToInt
 
-private val tabs = listOf("Home", "Search", "Profile")
+private val destinations = listOf("Home", "Search", "Profile", "Saved", "Inbox")
 private val blue = Color(0xFF1269EF)
 private val tint = Color(0xFF81BDFF)
 private val textDay = Color(0xFF101A30)
@@ -73,6 +73,8 @@ private fun RoundAction(icon: String, name: String, dark: Boolean, reduced: Bool
 @Composable
 private fun Lab(dark: Boolean, theme: () -> Unit) {
     var tuning by rememberSaveable(stateSaver=opticalState) { mutableStateOf(MreOptics()) }
+    var tabCount by rememberSaveable { mutableIntStateOf(3) }
+    val tabs = remember(tabCount) { destinations.take(tabCount) }
     var userTab by rememberSaveable { mutableIntStateOf(1) }
     var userIntensity by rememberSaveable { mutableFloatStateOf(.65f) }
     var reduced by rememberSaveable { mutableStateOf(false) }
@@ -82,7 +84,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
     var switchBackend by remember { mutableStateOf(MreRenderer.Starting) }
     var grid by rememberSaveable { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var mode by remember { mutableIntStateOf(3) }
+    var mode by remember { mutableIntStateOf(2) }
     val buttons = mode == 3
     var cardIndex by rememberSaveable { mutableIntStateOf(0) }
     var favorites by rememberSaveable { mutableIntStateOf(0) }
@@ -97,7 +99,14 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
     val counters = remember(mode) { ControlCounters() }
     var trial by remember { mutableStateOf<Trial?>(null) }
     val running = trial != null
-    val selected = trial?.tab ?: userTab
+    // A benchmark alternates between its middle and endpoints. For two tabs
+    // use the first as the anchor so every step changes the destination.
+    val selected = when (trial?.tab) {
+        1 -> if (tabCount == 2) 0 else tabCount / 2
+        2 -> tabs.lastIndex
+        0 -> if (tabCount == 2) 1 else 0
+        else -> userTab
+    }
     val intensity = trial?.value ?: userIntensity
     val vulkan = trial?.vulkan ?: preferGpu
     val page = if (dark) Color(0xFF090F1B) else Color(0xFFF3F6FB)
@@ -136,12 +145,13 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                     }
                     RoundAction("reset","Reset controls",dark,reduced,tuning) {
                         tuning=MreOptics()
+                        tabCount=3
                         userTab=1
                         userIntensity=.65f
                         reduced=false
                         preferGpu=true
                         grid=false
-                        mode=3
+                        mode=2
                         cardIndex=0
                         playing=false
                         chosen=null
@@ -154,9 +164,9 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(accent,CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Label("V2 · PHASE 02",accent,11,FontWeight.Bold,spacing=1.6f)
+                    Label("V2 · PHASE 03",accent,11,FontWeight.Bold,spacing=1.6f)
                 }
-                Label(if(buttons) "Glass buttons" else "Glass in motion",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
+                Label(if(buttons) "Glass buttons" else "LiquidLens",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
                 Spacer(Modifier.height(14.dp))
             }
             if (!running) {
@@ -166,6 +176,12 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                     if (next == 1) pick() else {
                         mode = next
                         chosen = null
+                    }
+                }
+                if (!buttons) {
+                    TabCountPicker(tabCount, dark) { count ->
+                        userTab = userTab.coerceAtMost(count - 1)
+                        tabCount = count
                     }
                 }
                 photoError?.let { Label(it,muted,13,modifier=Modifier.padding(vertical=6.dp)) }
@@ -179,9 +195,12 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         dark,reduced,vulkan,trial,counters,
                         { navBackend=it }, { sliderBackend=it })
                 } else if (mode == 2) {
-                    // Keep all three palettes resident for repeated tab changes.
-                    val art = remember(dark,grid) {
-                        if (grid) listOf(opticalGrid(dark,false)) else List(3) { ocean(it,dark) }
+                    // Reuse the existing palettes as the user adds and removes tabs.
+                    val palettes = remember(dark) {
+                        List(destinations.size) { i -> lazy(LazyThreadSafetyMode.NONE) { ocean(i, dark) } }
+                    }
+                    val art = remember(dark,grid,tabCount) {
+                        if (grid) listOf(opticalGrid(dark,false)) else List(tabCount) { palettes[it].value }
                     }
                     val scale = remember(dark,grid) { if (grid) opticalGrid(dark,true) else scaleArt(dark) }
                     MreBackdrop(art[if (grid) 0 else selected],
@@ -202,7 +221,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                             Spacer(Modifier.height(24.dp))
                         }
                     }
-                    if (!running) Label("Drag the lens to bend the lines beneath it.",muted,13,
+                    if (!running) Label("Drag across tabs or pull past either end.",muted,13,
                         modifier=Modifier.padding(start=5.dp,top=8.dp,bottom=14.dp))
                     else Spacer(Modifier.height(10.dp))
                     Column(Modifier.fillMaxWidth().background(surface,radius).border(1.dp,outline,radius)
@@ -223,7 +242,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 } else {
                     val bitmap = chosen ?: remember(dark) { journal(dark) }
                     LiveStage(bitmap, mode==1, dark, reduced, trial?.checked ?: playing, { playing=it },
-                        selected,intensity,vulkan,running,counters,
+                        tabs,selected,intensity,vulkan,running,counters,
                         { if (!running) userTab=it },{ if (!running) userIntensity=it },
                         { navBackend=it },{ sliderBackend=it },{ switchBackend=it })
                 }
@@ -263,7 +282,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            key(mode) {
+            key(mode, tabCount) {
                 FpsPanel(dark, vulkan, navBackend, sliderBackend, switchBackend, reduced,
                     counters, buttons) { trial = it }
             }

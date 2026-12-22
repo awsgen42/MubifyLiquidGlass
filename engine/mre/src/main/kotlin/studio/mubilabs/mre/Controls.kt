@@ -11,7 +11,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
@@ -23,6 +25,13 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+// Predict at most a fraction of one slot. A flick can tip a near-boundary
+// release, but cannot jump past a tab that the finger never crossed.
+private fun landing(position: Float, velocity: Float, last: Float): Float {
+    val lead = if (abs(velocity) < 1.5f) 0f else (velocity * .055f).coerceIn(-.36f, .36f)
+    return (position + lead).coerceIn(0f, last).roundToInt().toFloat()
+}
+
 /** A vertical scroll cancels the tentative hold before the gesture is claimed. */
 @Composable
 private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boolean, change: (Float) -> Unit): Modifier {
@@ -32,23 +41,30 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boo
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     return pointerInput(scene, rtl) {
         val nav = kind == NAV
+        val slots = scene.tabCount.toFloat()
+        val last = slots - 1f
+        val tracker = if (nav) VelocityTracker() else null
         val padding = (if (nav) 5.dp else 36.dp).toPx()
         awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false)
+            val down = awaitFirstDown(requireUnconsumed = nav)
+            tracker?.resetTracking()
+            tracker?.addPosition(down.uptimeMillis, down.position)
+            var lastMotion = down.uptimeMillis
             val travel = (size.width - 2f * padding).coerceAtLeast(1f)
             val initial = value
             fun relative(x: Float) = ((if (rtl) size.width - x else x) - padding) / travel
-            fun at(x: Float): Float {
-                val frac = relative(x).coerceIn(0f, 1f)
-                return if (nav) (frac * 3f - .5f).coerceIn(0f, 2f) else frac
+            val start = relative(down.position.x)
+            val pressed = if (nav) (start * slots - .5f).coerceIn(0f, last).roundToInt().toFloat() else initial
+            // Keep the grab offset even on the outer halves of the end tabs.
+            // The native spring resists excess travel beyond either end.
+            val bias = when {
+                nav -> pressed - (start * slots - .5f)
+                abs(start - initial) * travel <= 27.dp.toPx() -> initial - start.coerceIn(0f, 1f)
+                else -> 0f
             }
-            // Keep a grab off the center from making the control jump.
-            val grabbed = if (nav) at(down.position.x).roundToInt() == initial.toInt()
-                else abs(relative(down.position.x) - initial) * travel <= 27.dp.toPx()
-            val bias = if (grabbed) initial - at(down.position.x) else 0f
-            fun position(x: Float) = if (nav) (relative(x) * 3f - .5f + bias).coerceIn(0f, 2f)
+            fun position(x: Float) = if (nav) (relative(x) * slots - .5f + bias).coerceIn(-1f, slots)
                 else (relative(x) + bias).coerceIn(0f, 1f)
-            scene.input(initial, HOLD)
+            scene.input(pressed, HOLD)
             var dragging = false
             var committed = false
             try {
@@ -56,16 +72,27 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boo
                     val event = awaitPointerEvent()
                     val p = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (p.isConsumed || event.changes.count { it.pressed } > 1) break
+                    if (nav && value != initial) break
+                    if (p.position.x != p.previousPosition.x) lastMotion = p.uptimeMillis
+                    tracker?.addPosition(p.uptimeMillis, p.position)
                     val delta = p.position - down.position
                     if (!dragging) {
                         if (abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) > abs(delta.x)) break
                         if (abs(delta.x) > viewConfiguration.touchSlop) dragging = true
                     }
                     if (!p.pressed) {
-                        val target = if (dragging) position(p.position.x) else at(p.position.x)
-                        val end = if (nav) target.roundToInt().toFloat() else target
+                        val velocity = if (tracker != null && dragging && p.uptimeMillis - lastMotion < 64L) {
+                            val speed = tracker.calculateVelocity().x * slots / travel
+                            if (speed.isFinite()) (if (rtl) -speed else speed).coerceIn(-12f, 12f) else 0f
+                        } else 0f
+                        val end = when {
+                            nav && dragging -> landing(position(p.position.x), velocity, last)
+                            nav -> pressed
+                            dragging -> position(p.position.x)
+                            else -> relative(p.position.x).coerceIn(0f, 1f)
+                        }
                         p.consume()
-                        scene.input(end, if (dragging) RELEASE else TAP)
+                        scene.input(end, if (dragging) RELEASE else TAP, velocity)
                         update(end)
                         committed = true
                         break
@@ -75,11 +102,15 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boo
                         val target = position(p.position.x)
                         scene.input(target, HOLD)
                         if (!nav) update(target)
+                    } else if (nav) {
+                        // An ancestor may have claimed this move in the main pass.
+                        val finalPass = awaitPointerEvent(PointerEventPass.Final)
+                        if (finalPass.changes.any { it.isConsumed }) break
                     }
                 }
             } finally {
                 if (!committed) {
-                    scene.input(initial, CANCEL)
+                    scene.input(if (nav) value else initial, CANCEL)
                     if (dragging && !nav) update(initial)
                 }
             }
@@ -87,7 +118,7 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boo
     }
 }
 
-/** Three fixed touch targets stay still while native geometry drives the glass. */
+/** Two to five stable touch targets. The glass previews a drag until release. */
 @Composable
 fun MreNavigation(
     labels: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit,
@@ -96,8 +127,9 @@ fun MreNavigation(
     onFrame: ((MreRenderer) -> Unit)? = null,
     icon: @Composable (index: Int, ink: Color) -> Unit
 ) {
-    require(labels.size == 3 && selectedIndex in labels.indices)
-    val scene = rememberScene(NAV, selectedIndex.toFloat(), reducedMotion, onFrame)
+    require(labels.size in 2..5) { "MreNavigation requires 2 to 5 tabs" }
+    require(selectedIndex in labels.indices) { "selectedIndex is outside the tab list" }
+    val scene = rememberScene(NAV, selectedIndex.toFloat(), reducedMotion, onFrame, tabCount = labels.size)
     fun select(index: Int) {
         if (!enabled) return
         scene.input(index.toFloat(), TAP)
@@ -106,6 +138,7 @@ fun MreNavigation(
     Box(modifier.fillMaxWidth().height(106.dp), contentAlignment = Alignment.Center) {
         GlassSurface(scene,NAV,dark,preferVulkan,onRenderer,Modifier.matchParentSize())
         Row(Modifier.fillMaxWidth().height(68.dp).selectableGroup()
+            .semantics { collectionInfo = CollectionInfo(1, labels.size) }
             .track(scene, NAV, selectedIndex.toFloat(), enabled) { onSelect(it.roundToInt()) }
             .padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             labels.forEachIndexed { index, label ->
@@ -120,6 +153,7 @@ fun MreNavigation(
                     .semantics(mergeDescendants = true) {
                         selected = active
                         role = Role.Tab
+                        collectionItemInfo = CollectionItemInfo(0, 1, index, 1)
                         if (enabled) onClick { select(index); true } else disabled()
                     }
                     .onKeyEvent { e ->

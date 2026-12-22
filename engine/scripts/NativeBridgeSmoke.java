@@ -7,9 +7,16 @@ import java.util.Arrays;
 final class NativeBridge {
     static { System.loadLibrary("mre_phase02"); }
     native int capacity();
-    native void initialize(ByteBuffer storage, int tab, float value);
+    native void initialize(ByteBuffer storage, int tab, float value, int count);
+    void initialize(ByteBuffer storage, int tab, float value) {
+        initialize(storage, tab, value, 3);
+    }
     native boolean advance(ByteBuffer storage, float dt, int kind, float target,
-                           int phase, boolean reduced, float[] result);
+                           int phase, boolean reduced, float[] result, float velocity);
+    boolean advance(ByteBuffer storage, float dt, int kind, float target,
+                    int phase, boolean reduced, float[] result) {
+        return advance(storage, dt, kind, target, phase, reduced, result, 0f);
+    }
 }
 
 public final class NativeBridgeSmoke {
@@ -59,6 +66,17 @@ public final class NativeBridgeSmoke {
         ByteBuffer slider = ByteBuffer.allocateDirect(size);
         ByteBuffer toggle = ByteBuffer.allocateDirect(size);
         ByteBuffer button = ByteBuffer.allocateDirect(size);
+        rejected(() -> jni.initialize(nav, 0, 0f, 1));
+        rejected(() -> jni.initialize(nav, 0, 0f, 6));
+        for (int count = 2; count <= 5; count++) {
+            jni.initialize(nav, count - 1, 0f, count);
+            settle(nav, NAV, count - 1, RELEASE);
+            check(frame[24] == 1f/count, "Wrong tab width");
+            settle(nav, NAV, .25f, HOLD);
+            jni.advance(nav, .008f, NAV, 1, RELEASE, false, frame, 6f);
+            check(frame[0] > .27f, "Missing release velocity");
+            settle(nav, NAV, 1f, RELEASE);
+        }
         jni.initialize(nav, 1, .65f);
         jni.initialize(slider, 0, .65f);
         jni.initialize(toggle, 0, 0f);

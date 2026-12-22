@@ -14,6 +14,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import studio.mubilabs.mre.*
@@ -26,8 +28,7 @@ internal fun Modes(current: Int, dark: Boolean, onSelect: (Int) -> Unit) {
     val ink = if (dark) Color(0xFFE0EDFE) else Color(0xFF30415D)
     val accent = if (dark) Color(0xFF92C9FF) else Color(0xFF095DD2)
     Row(Modifier.fillMaxWidth().selectableGroup().background(rail,CircleShape).padding(4.dp)) {
-        listOf("Buttons","Journal","Photo","Patterns").forEachIndexed { slot, label ->
-            val index = (slot+3) % 4
+        listOf(2 to "Patterns", 0 to "Journal", 1 to "Photo", 3 to "Buttons").forEach { (index, label) ->
             val selected = current == index
             Box(Modifier.weight(1f).height(40.dp).clip(CircleShape)
                 .background(if (selected) button else Color.Transparent)
@@ -41,9 +42,33 @@ internal fun Modes(current: Int, dark: Boolean, onSelect: (Int) -> Unit) {
 }
 
 @Composable
+internal fun TabCountPicker(current: Int, dark: Boolean, onSelect: (Int) -> Unit) {
+    val ink = if (dark) Color(0xFFE0EDFE) else Color(0xFF30415D)
+    val accent = if (dark) Color(0xFF92C9FF) else Color(0xFF095DD2)
+    val onAccent = if (dark) Color(0xFF102544) else Color.White
+    Row(Modifier.fillMaxWidth().padding(start=6.dp, top=6.dp).selectableGroup(),
+        verticalAlignment=Alignment.CenterVertically) {
+        Label("Tabs", ink, 15, FontWeight.SemiBold, Modifier.weight(1f))
+        for (count in 2..5) {
+            val active = count == current
+            Box(Modifier.size(48.dp).clip(CircleShape)
+                .selectable(active, role=Role.RadioButton) { onSelect(count) }
+                .semantics { contentDescription = "$count tabs" },
+                contentAlignment=Alignment.Center) {
+                Box(Modifier.size(34.dp).background(
+                    if (active) accent else ink.copy(.055f), CircleShape),
+                    contentAlignment=Alignment.Center) {
+                    Label(count.toString(), if (active) onAccent else ink, 15, FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun LiveStage(image: Bitmap, photo: Boolean, dark: Boolean,
                       reduced: Boolean, auto: Boolean, play: (Boolean) -> Unit,
-                      selected: Int, intensity: Float, vulkan: Boolean, running: Boolean,
+                      tabs: List<String>, selected: Int, intensity: Float, vulkan: Boolean, running: Boolean,
                       counters: ControlCounters, tab: (Int) -> Unit, slide: (Float) -> Unit,
                       navMode: (MreRenderer) -> Unit, sliderMode: (MreRenderer) -> Unit,
                       switchMode: (MreRenderer) -> Unit) {
@@ -52,7 +77,6 @@ internal fun LiveStage(image: Bitmap, photo: Boolean, dark: Boolean,
     val muted = if (dark) Color(0xFFBCD1E9) else Color(0xFF465E79)
     val accent = if (dark) Color(0xFF92C9FF) else Color(0xFF095DD2)
     val zoom = 1f + (if (photo) .85f else .2f) * intensity
-    val tabs = remember { listOf("Home","Search","Profile") }
     key(image) {
         MreScrollingBackdrop(image, Modifier.fillMaxWidth().heightIn(min=260.dp,max=360.dp)
             .aspectRatio(1.17f).clip(shape).border(1.dp, muted.copy(.15f),shape)

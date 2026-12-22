@@ -39,6 +39,7 @@ class MreDemoTest {
     )
 
     @Test fun buttonsChangeOneScenePerTapAndKeepIndividualFavorites() = with(ui) {
+        tab("Buttons").performClick()
         tab("Buttons").assertIsSelected()
         val next = onNodeWithText("Next scene").assertIsDisplayed().assertHasClickAction()
         val heart = onNodeWithContentDescription("Add favorite").assertHasClickAction()
@@ -71,6 +72,7 @@ class MreDemoTest {
     }
 
     @Test fun scrollingAcrossTheButtonDoesNotActivateIt() = with(ui) {
+        tab("Buttons").performClick()
         onNodeWithText("Next scene").performTouchInput {
             swipe(center, center - Offset(163f,0f),320)
         }
@@ -83,6 +85,7 @@ class MreDemoTest {
     }
 
     @Test fun heldActionsExpandWithoutMovingTargetsOrFiringOnCancel() = with(ui) {
+        tab("Buttons").performClick()
         for ((label,node) in listOf("pill" to onNodeWithText("Next scene"),
             "heart" to onNodeWithContentDescription("Add favorite"))) {
             val bounds=node.fetchSemanticsNode().boundsInWindow
@@ -114,6 +117,7 @@ class MreDemoTest {
     }
 
     @Test fun buttonPresetsRefractTheImageAndRespectReducedMotion() = with(ui) {
+        tab("Buttons").performClick()
         val button=onNodeWithText("Next scene")
         val heart=onNodeWithContentDescription("Add favorite")
         val y=button.fetchSemanticsNode().boundsInWindow.center.y
@@ -381,6 +385,56 @@ class MreDemoTest {
         assertTrue("No change inside the settled glass switch", changed > 12)
         toggle.assertIsOn()
         Unit
+    }
+
+    @Test fun changingCountsRetainsValidSelectionAndClampsRemovedDestinations() = with(ui) {
+        tab("Patterns").assertIsSelected()
+        onNodeWithContentDescription("3 tabs").assertIsSelected()
+        onNodeWithContentDescription("5 tabs").performClick().assertIsSelected()
+        tab("Search").assertIsSelected()
+        tab("Inbox").performTouchInput { click(center) }.assertIsSelected()
+        val y = tab("Inbox").fetchSemanticsNode().boundsInWindow.center.y
+        capture("phase03-five", y)
+        onNodeWithContentDescription("4 tabs").performClick()
+        tab("Inbox").assertDoesNotExist()
+        tab("Saved").assertIsSelected()
+        onNodeWithContentDescription("2 tabs").performClick()
+        tab("Search").assertIsSelected()
+        tab("Profile").assertDoesNotExist()
+        tab("Home").performTouchInput { click(center) }.assertIsSelected()
+        onNodeWithContentDescription("5 tabs").performClick()
+        tab("Home").assertIsSelected()
+        val first = tab("Home").fetchSemanticsNode().boundsInWindow
+        val last = tab("Inbox").fetchSemanticsNode().boundsInWindow
+        tab("Home").performTouchInput { swipe(center, center + (last.center - first.center), 380) }
+        tab("Inbox").assertIsSelected()
+        onNodeWithContentDescription("Reset controls").performClick()
+        onNodeWithContentDescription("3 tabs").assertIsSelected()
+        tab("Search").assertIsSelected()
+        Unit
+    }
+
+    @Test fun mirroredDragCanCancelAndOnlyCommitsOnceOnLift() = with(ui) {
+        val selected = mutableStateOf(2)
+        var commits = 0
+        runOnUiThread {
+            activity.setContent {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    studio.mubilabs.mre.MreNavigation(listOf("A","B","C","D","E"),
+                        selected.value, { selected.value = it; commits++ }, preferVulkan=false) { _, _ -> }
+                }
+            }
+        }
+        val middle = tab("C")
+        val delta = tab("E").fetchSemanticsNode().boundsInRoot.center -
+            middle.fetchSemanticsNode().boundsInRoot.center
+        assertTrue(delta.x < 0)
+        middle.performTouchInput { down(center); moveBy(delta); cancel() }
+        runOnIdle { assertEquals(0,commits) }
+        middle.assertIsSelected()
+        middle.performTouchInput { swipe(center,center+delta,340) }
+        tab("E").assertIsSelected()
+        runOnIdle { assertEquals(1,commits) }
     }
 
     @Test fun swipeAndTapSelectOneTabAtATime() {

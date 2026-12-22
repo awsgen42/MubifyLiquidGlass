@@ -32,6 +32,40 @@ internal fun Symbol(name: String, color: Color, modifier: Modifier = Modifier.si
                     drawCircle(color, 7.7f, p(10,10), style = Stroke(2.25f))
                     drawLine(color,p(16,16),p(22,22),2.7f,StrokeCap.Round)
                 }
+                "Saved" -> {
+                    drawPath(Path().apply {
+                        moveTo(5f,21.5f)
+                        lineTo(5f,5f)
+                        quadraticTo(5f,2.5f,7.5f,2.5f)
+                        lineTo(16.5f,2.5f)
+                        quadraticTo(19f,2.5f,19f,5f)
+                        lineTo(19f,21.5f)
+                        lineTo(12f,16.5f)
+                        close()
+                    }, color, style=line)
+                    drawLine(color, p(10,7), p(14,7), 2f, StrokeCap.Round)
+                }
+                "Inbox" -> {
+                    drawPath(Path().apply {
+                        moveTo(2f,12f)
+                        lineTo(5f,5.5f)
+                        quadraticTo(5.6f,4f,7f,4f)
+                        lineTo(17f,4f)
+                        quadraticTo(18.4f,4f,19f,5.5f)
+                        lineTo(22f,12f)
+                        lineTo(22f,17f)
+                        quadraticTo(22f,20f,19f,20f)
+                        lineTo(5f,20f)
+                        quadraticTo(2f,20f,2f,17f)
+                        close()
+                    }, color, style=line)
+                    drawPath(Path().apply {
+                        moveTo(2f,12f)
+                        lineTo(8f,12f)
+                        cubicTo(9f,16f,15f,16f,16f,12f)
+                        lineTo(22f,12f)
+                    }, color, style=line)
+                }
                 "Profile" -> {
                     drawCircle(color,9.75f,p(12,12),style=Stroke(2.1f))
                     drawCircle(color,3.6f,p(12,9))

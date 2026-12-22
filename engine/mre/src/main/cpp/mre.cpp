@@ -33,8 +33,9 @@ void Engine::Flow::follow(float v1, float v2, float v3, float v4, float dt) noex
     strain = unit(relax(strain, absf(a), absf(b), absf(c), absf(d)));
 }
 
-void Engine::reset(int tab, float value) noexcept {
-    seedTab_ = clamp(static_cast<float>(tab), 0.f, 2.f);
+void Engine::reset(int tab, float value, int tabCount) noexcept {
+    tabs_ = clamp(static_cast<float>(tabCount), 2.f, 5.f);
+    seedTab_ = clamp(static_cast<float>(tab), 0.f, tabs_ - 1.f);
     seedValue_ = unit(value);
     lastTarget_ = pulse_ = coast_ = 0.f;
     prevDepth_ = prevRefraction_ = prevSplit_ = prevShear_ = prevLift_ = 0.f;
@@ -46,10 +47,11 @@ void Engine::reset(int tab, float value) noexcept {
     position_.snap(0.f);
     expansion_.snap(0.f);
     lift_.snap(0.f);
+    edge_.snap(0.f);
 }
 
 bool Engine::step(float dtSeconds, int kind, float target, int phase,
-                  bool reduced, float* out) noexcept {
+                  bool reduced, float* out, float releaseVelocity) noexcept {
     if (!out) return false;
     const bool nav = kind == Navigation;
     const bool toggle = kind == Switch;
@@ -65,11 +67,17 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
         position_.snap(nav ? seedTab_ : (button ? .5f : seed));
         expansion_.snap(0.f);
         lift_.snap(0.f);
+        edge_.snap(0.f);
         first_ = true;
     }
     if (phase < Release || phase > Cancel) phase = Cancel;
     const bool held = phase == Drag;
-    const float end = nav ? 2.f : 1.f;
+    const float end = nav ? tabs_ - 1.f : 1.f;
+    // Store excess pull as a spring, never an out-of-range selection.
+    // A concave response provides resistance with no discontinuity at the edge.
+    const float pull = nav && held && __builtin_isfinite(target)
+        ? clamp(target - clamp(target, 0.f, end), -1.f, 1.f) : 0.f;
+    const float pressure = 1.5f * pull / (.5f + absf(pull));
     target = clamp(target, 0.f, end);
     // Quantize the destination only. Position and velocity carry through
     // when a switch crosses halfway, reverses direction or leaves the finger.
@@ -94,8 +102,16 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
         position_.snap(target);
         expansion_.snap(0.f);
         lift_.snap(0.f);
+        edge_.snap(0.f);
         emit(out, true);
         return false;
+    }
+
+    // A lift can arrive before the frame clock samples the last drag.
+    // Couple the finger impulse once, preserving part of the lens momentum.
+    if (nav && phase == Release && __builtin_isfinite(releaseVelocity) && releaseVelocity != 0.f) {
+        const float impulse = clamp(releaseVelocity, -8.f, 8.f);
+        position_.v = .35f * position_.v + .65f * impulse;
     }
 
     // Discard time spent suspended. There is no catch-up loop after resume.
@@ -109,6 +125,7 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
         if (coast_ > 0.f && coast_ < h) h = coast_;
         const bool up = held || pulse_ > 0.f || coast_ > 0.f;
         position_.integrate(target, follow, damping, h, &flow_);
+        if (nav) edge_.integrate(pressure, held ? 64.f : 36.f, held ? 1.f : .82f, h);
         if (position_.x < 0.f || position_.x > end)
             position_.snap(clamp(position_.x, 0.f, end));
         expansion_.integrate(up ? 1.f : 0.f, up ? 41.f : 25.f, up ? .76f : .83f, h);
@@ -120,6 +137,7 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
             if (absf(position_.x - target) < .045f) coast_ = 0.f;
         }
     }
+    const bool relaxed = !nav || edge_.settle(pressure);
     const bool timed = pulse_ > 0.f || coast_ > 0.f;
     const float level = held || timed ? 1.f : 0.f;
     const bool stopped = position_.settle(target);
@@ -128,7 +146,7 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
     // The wake cannot keep the frame clock running or survive an idle hold.
     if (stopped && ((sized && lit && !timed) || flow_.strain < .0001f)) flow_.clear();
     emit(out, false);
-    return timed || !stopped || !sized || !lit;
+    return timed || !stopped || !sized || !lit || !relaxed;
 }
 
 bool Engine::Layer::place(const Layer* parent, float offsetX, float offsetY,
@@ -159,21 +177,23 @@ void Engine::emit(float* out, bool reduced) noexcept {
     const float load = .25f * absf(lateral) + .75f * flow_.strain;
     const float baseLift = unit(lift_.x);
     const float lift = baseLift + .42f * load * baseLift * (1.f - baseLift);
-    const float shear = (.25f * lateral + .75f * flow_.direction) * lift;
+    const float edge = nav ? clamp(edge_.x, -1.f, 1.f) : 0.f;
+    const float squeeze = absf(edge) * expansion;
+    const float shear = clamp((.25f * lateral + .75f * flow_.direction + .38f * edge) * lift, -1.f, 1.f);
     const float strain = load * lift;
     // A circular icon and a pill share one isotropic pressure response.
     // Leave headroom for the 1.5x stretch setting in compact surfaces.
     const float sx = button ? 1.f + .11f * expansion :
-        1.f + expansion * (nav ? .25f : (toggle ? .13f : .14f)) + .068f * strain;
+        1.f + expansion * (nav ? .25f : (toggle ? .13f : .14f)) + .068f * strain - .19f * squeeze;
     const float sy = button ? sx :
-        1.f + expansion * (nav ? .30f : (toggle ? .175f : .20f)) - .032f * strain * expansion;
-    const float depth = nav ? (.025f * expansion + .022f * strain) : 0.f;
-    const float refraction = unit(.54f + .32f * lift + .14f * strain);
+        1.f + expansion * (nav ? .30f : (toggle ? .175f : .20f)) - .032f * strain * expansion + .009f * squeeze;
+    const float depth = nav ? (.025f * expansion + .022f * strain + .01f * squeeze) : 0.f;
+    const float refraction = unit(.54f + .32f * lift + .14f * strain + .08f * squeeze);
     // The elastic shape can lag. The color split must stop at zero velocity
     // and fade out near rest, even when the lens remains fully raised.
     const float split = reduced ? 0.f :
         unit(lift * travel * (1.48f - .48f * travel) * unit(travel * 20.f));
-    const float center = nav ? (distance + .5f) / 3.f : distance;
+    const float center = nav ? (distance + .5f) / tabs_ : distance;
     const float fill = nav || button ? 0.f : distance;
 
     // Resolve the retained tree in paint order. The ink is fixed to the rail
@@ -185,7 +205,7 @@ void Engine::emit(float* out, bool reduced) noexcept {
     if (tree_[Fill].place(&rail, (fill - 1.f) * .5f, 0.f, fill, 1.f, first_))
         dirty |= 1u << Fill;
     const bool moved = lens.place(&rail, center - .5f, 0.f,
-        nav ? sx / 3.f : sx, nav ? sy * (58.f / 68.f) : sy, first_);
+        nav ? sx / tabs_ : sx, nav ? sy * (58.f / 68.f) : sy, first_);
     if (tree_[Foreground].place(nav ? &rail : &lens, 0.f, 0.f, 1.f, 1.f, first_))
         dirty |= 1u << Foreground;
     // Switch tint follows the thumb and the rail bends under its bevel.

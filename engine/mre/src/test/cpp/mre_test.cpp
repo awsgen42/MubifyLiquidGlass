@@ -297,6 +297,60 @@ void robustInputs() {
         d.step(dt, target, (seed >> 15) & 3, (i % 29) == 0);
     }
 }
+void navigationLayouts() {
+    E e;
+    float f[E::kFrameSize];
+    for (int count = 2; count <= 5; ++count) {
+        for (int i = 0; i < count; ++i) {
+            e.reset(i, 0.f, count);
+            assert(!e.step(0.f, E::Navigation, i, E::Release, false, f));
+            assert(near(f[22], (i + .5f) / count) && near(f[24], 1.f / count));
+            for (int hz : {60, 90, 120}) {
+                const int next = (i + 1) % count;
+                e.step(0, E::Navigation, next, E::Tap, false, f);
+                for (int n = 0; n < hz; ++n) {
+                    e.step(1.f / hz, E::Navigation, next, E::Release, false, f);
+                    assert(f[0] >= 0.f && f[0] <= count - 1.f);
+                    assert(near(f[24], f[4] / count) && near(f[22], (f[0] + .5f) / count));
+                }
+                assert(f[0] == next && f[10] == 0.f);
+                assert(!e.step(0, E::Navigation, i, E::Cancel, true, f));
+            }
+        }
+    }
+}
+
+void resistedEdges() {
+    Driver left(E::Navigation), right(E::Navigation);
+    float width = 1.26f;
+    for (float pull : {0.f, .1f, .5f, 1.f}) {
+        left.settle(-pull, E::Drag);
+        right.settle(2.f + pull, E::Drag);
+        assert(left.f[0] == 0 && right.f[0] == 2);
+        assert(near(left.f[31], -right.f[31]));
+        assert(left.f[4] < width && near(left.f[4], right.f[4]));
+        width = left.f[4];
+        if (pull > 0) assert(left.f[31] < 0.f && right.f[31] > 0.f);
+    }
+    left.settle(-100.f, E::Drag);
+    assert(left.f[4] == width);
+    left.settle(1.f, E::Cancel);
+    assert(left.f[4] == 1.f && left.f[31] == 0.f);
+    assert(!right.step(.01f, 3.f, E::Drag, true));
+    assert(right.f[4] == 1.f && right.f[31] == 0.f);
+}
+
+void releaseImpulse() {
+    Driver still(E::Navigation), flick(E::Navigation);
+    still.settle(.65f, E::Drag);
+    flick.settle(.65f, E::Drag);
+    still.step(.016f, 1.f, E::Release);
+    flick.core.step(.016f, E::Navigation, 1.f, E::Release, false, flick.f, 7.f);
+    assert(flick.f[0] > still.f[0] && flick.f[3] > still.f[3]);
+    flick.settle(1.f, E::Release);
+    assert(flick.f[0] == 1.f && flick.f[3] == 0.f);
+}
+
 void scalarMotion() {
     using S = mre::Spring;
     for (auto response : {S::Response::Navigation, S::Response::Control,
@@ -329,6 +383,9 @@ void scalarMotion() {
 } // namespace
 
 int main() {
+    navigationLayouts();
+    resistedEdges();
+    releaseImpulse();
     scalarMotion();
     holdAndRelease();
     pulseAndRetarget();
@@ -344,6 +401,6 @@ int main() {
     liquidReversal(E::Switch);
     directionalSymmetry();
     robustInputs();
-    puts("MRE host tests passed (15 groups including 32,000 mixed input frames)");
+    puts("MRE host tests passed (18 groups including 32,000 mixed input frames)");
     return 0;
 }

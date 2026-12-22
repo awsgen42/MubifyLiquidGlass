@@ -14,9 +14,9 @@ internal object NativeBridge {
         if (host == null) System.loadLibrary("mre_phase02") else System.load(host)
     }
     external fun capacity(): Int
-    external fun initialize(storage: ByteBuffer, tab: Int, value: Float)
+    external fun initialize(storage: ByteBuffer, tab: Int, value: Float, tabCount: Int)
     external fun advance(storage: ByteBuffer, dt: Float, kind: Int, target: Float,
-                         phase: Int, reduced: Boolean, result: FloatArray): Boolean
+                         phase: Int, reduced: Boolean, result: FloatArray, velocity: Float): Boolean
 }
 
 internal const val NAV = 0
@@ -29,7 +29,7 @@ internal const val TAP = 2
 internal const val CANCEL = 3
 
 /** A single UI-thread owner. No callbacks cross JNI and no per-frame array is allocated. */
-internal class Scene(private val kind: Int, initial: Float) {
+internal class Scene(private val kind: Int, initial: Float, val tabCount: Int = 3) {
     private val memory = ByteBuffer.allocateDirect(NativeBridge.capacity())
     private val raw = FloatArray(32)
     private val frame = FloatArray(32)
@@ -46,13 +46,14 @@ internal class Scene(private val kind: Int, initial: Float) {
     private val events = Channel<Unit>(Channel.CONFLATED)
     private var phase = RELEASE
     private var target = initial
+    private var releaseVelocity = 0f
     private var reduce = false
     private var lastExternal = initial
     val held get() = phase == HOLD
     init {
-        NativeBridge.initialize(memory, initial.toInt(), initial)
-        NativeBridge.advance(memory, 0f, kind, target, RELEASE, false, raw)
-        optics.project(kind, raw, frame)
+        NativeBridge.initialize(memory, initial.toInt(), initial, tabCount)
+        NativeBridge.advance(memory, 0f, kind, target, RELEASE, false, raw, 0f)
+        optics.project(kind, raw, frame, tabCount)
     }
 
     // Subscribe only the draw phase to native changes.
@@ -60,7 +61,10 @@ internal class Scene(private val kind: Int, initial: Float) {
         @Suppress("UNUSED_VARIABLE") val invalidate = revision
         return frame
     }
-    fun input(value: Float, command: Int) {
+    fun input(value: Float, command: Int, velocity: Float = 0f) {
+        // Repeated pointer positions need no extra wakeup once a hold settles.
+        if (command == HOLD && held && value == target) return
+        releaseVelocity = if (command == RELEASE) velocity else 0f
         target = value
         phase = command
         events.trySend(Unit)
@@ -83,7 +87,7 @@ internal class Scene(private val kind: Int, initial: Float) {
     // Both paths must redraw on an optical change, even after the native
     // frame clock has settled and the next dirty mask would be zero.
     private fun publish() {
-        optics.project(kind, raw, frame)
+        optics.project(kind, raw, frame, tabCount)
         // Blend the immediate speed with the slower wake on both backends.
         val wake = frame[31]
         frame[31] = (wake + .18f * optics.stretch * frame[3] * (1f - kotlin.math.abs(wake))).coerceIn(-1f, 1f)
@@ -105,7 +109,8 @@ internal class Scene(private val kind: Int, initial: Float) {
                 val rate = scale?.scaleFactor ?: 1f
                 val still = reduce || rate <= 0f || !rate.isFinite()
                 val active = NativeBridge.advance(memory, if (still) 0f else dt / rate,
-                    kind, target, phase, still, raw)
+                    kind, target, phase, still, raw, releaseVelocity)
+                releaseVelocity = 0f
                 if (!held) phase = RELEASE
                 val qualityChanged = budget.sample(dt, first)
                 if (raw[10] != 0f || qualityChanged) publish()
@@ -114,8 +119,8 @@ internal class Scene(private val kind: Int, initial: Float) {
     }
 }
 
-@Composable internal fun rememberScene(kind: Int, value: Float, reduced: Boolean, onFrame: ((MreRenderer) -> Unit)?): Scene {
-    val scene = remember(kind) { Scene(kind, value) }
+@Composable internal fun rememberScene(kind: Int, value: Float, reduced: Boolean, onFrame: ((MreRenderer) -> Unit)?, tabCount: Int = 3): Scene {
+    val scene = remember(kind, tabCount) { Scene(kind, value, tabCount) }
     val view = LocalView.current
     val gains = LocalMreOptics.current
     SideEffect {

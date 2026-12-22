@@ -1,8 +1,25 @@
-# Mubify Render Engine · Phase 07
+# Mubify Render Engine V2 · Phase 03
 
-**[Download MRE Lab 0.7.0 ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-07/engine/downloads/MRE-Phase07-APK.zip)** · [Checksums](downloads/SHA256SUMS) · [Phase 06](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-06/engine) · [Stable library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+MRE V2 Lab 03 by MubiLabs is a development build for Android 8 and later. Its application ID is `studio.mubilabs.mre.demo.v2phase03`. You can install it alongside V2 Phase 02. The older APK in the downloads directory belongs to Phase 07 of the previous series.
 
-By MubiLabs. This experimental Android 8+ demo runs independently of the stable v0.24 library and its Maven artifacts. Extract the ZIP and install the development-signed APK. **MRE Lab 07** uses `studio.mubilabs.mre.demo.phase07` and a new debug signing certificate. It installs alongside Phase 06 and keeps its own data.
+## LiquidLens navigation
+
+1. Open **Patterns** and select a count from **2** through **5**. Reducing the count keeps the current selection when possible, then clamps to the last remaining destination.
+2. Hold the lens, slide between tabs and release. The label selection commits on lift. Pull past either end to see the lens compress. Drag vertically to scroll the page or cancel the touch to keep the previous selection.
+3. Turn on **Grid** to inspect refraction. Open **Journal** to scroll behind the lens, then compare **Canvas** with **Vulkan** on a supported phone.
+4. Try **Reduce motion** for immediate position changes. Reset restores three tabs with Search selected.
+
+Use [MreNavigation](mre/src/main/kotlin/studio/mubilabs/mre/Controls.kt) with two to five labels and a valid selected index. Give each destination at least 48 dp plus 10 dp total horizontal rail padding. Keep the selected index in the host and update it in `onSelect`. The demo uses **Home**, **Search**, **Profile**, **Saved** and **Inbox**. The sample below uses the host's icon composable.
+
+```kotlin
+val tabs = listOf("Home", "Search", "Profile", "Saved", "Inbox")
+var selected by rememberSaveable { mutableIntStateOf(1) }
+MreNavigation(tabs, selected, onSelect = { selected = it }) { index, ink ->
+    Symbol(tabs[index], ink)
+}
+```
+
+The native frame still has 32 floats. Lens coordinates are normalized by the actual count. Excess travel drives a bounded spring that narrows the lens and tilts its rim while keeping selection inside the rail. Release projects up to 0.36 of one tab based on recent velocity. A stationary hold skips duplicate updates. Rebuild Kotlin and native libraries together because the internal JNI signatures changed.
 
 ## Glass buttons
 
@@ -176,6 +193,6 @@ bash scripts/test-vulkan.sh
 ../gradlew :mre-demo:testDebugUnitTest -PmreTestLib="$PWD/build/host/libmre_phase02.so"
 ```
 
-The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders 52 frames and checks backdrop sampling, magnification, edge bending and motion dispersion on all five controls. Android swapchain behavior, driver performance and actual refresh rates require device testing.
+The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders 95 frames and checks backdrop sampling, magnification, edge bending and motion dispersion on all five controls. Android swapchain behavior, driver performance and actual refresh rates require device testing.
 
 [MIT](../LICENSE) · MubiLabs
