@@ -154,7 +154,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(accent,CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Label("PHASE 07",accent,11,FontWeight.Bold,spacing=1.6f)
+                    Label("V2 · PHASE 02",accent,11,FontWeight.Bold,spacing=1.6f)
                 }
                 Label(if(buttons) "Glass buttons" else "Glass in motion",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
                 Spacer(Modifier.height(14.dp))

@@ -163,7 +163,7 @@ void main() {
     float s = 3.8 * edge;
     float k = sqrt(2.25 + 1.25*s*s);
     float bend = s * (k - 1.0) / (k + s*s);
-    float flow = 0.93 + 0.14 * lift + 0.12 * normal.x * flex;
+    float flow = 0.93 + 0.14 * lift + 0.20 * normal.x * flex + 0.055 * flex * flex;
     vec2 ray = normal * (bend * pc.form.w * flow);
     vec2 projected = p + ray * (nav ? 6.2 : 3.5) * inside;
     // Buttons have a single optical surface. Its neutral backing stays
@@ -229,12 +229,12 @@ void main() {
     c = over(c, shade, stripe * normal.y * normal.y * (0.065 + 0.027 * lift));
 
     // Two opposing glints follow the surface normal and tilt in motion.
-    vec2 lightDir = normalize(vec2(-0.72 + 0.37 * flex, -0.82));
+    vec2 lightDir = normalize(vec2(-0.72 + 0.52 * flex, -0.82));
     float spec = abs(dot(lightDir, normal));
     spec *= spec; spec *= spec; spec *= spec; spec *= spec;
     float rim = coverage(abs(sd + 0.14) - 0.43, aa);
-    float reflection = clamp(0.47 + fresnel + 0.28 * spec - 0.17 * down, 0.0, 1.0);
+    float reflection = clamp(0.47 + fresnel + (0.28 + 0.12 * abs(flex)) * spec - 0.17 * down, 0.0, 1.0);
     c = over(c, white, rim * reflection * (dark ? 0.82 : 1.0));
-    float highlight = coverage(abs(sd + (1.18 + 0.35 * lift)) - 0.59, aa) * spec;
+    float highlight = coverage(abs(sd + (1.18 + 0.35 * lift + 0.42 * normal.x * flex)) - 0.59, aa) * spec;
     color = over(c, white, highlight * (0.63 + 0.29 * lift));
 }

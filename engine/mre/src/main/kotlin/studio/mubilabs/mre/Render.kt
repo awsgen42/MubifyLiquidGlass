@@ -147,7 +147,7 @@ private class Transmission {
                         val inv = 1f/sqrt(gx*gx + gy*gy)
                         val ux = gx*inv
                         val uy = gy*inv
-                        val flow = depth*(.93f + .14f*frame[2] + .12f*ux*flex)
+                        val flow = depth*(.93f + .14f*frame[2] + .20f*ux*flex + .055f*flex*flex)
                         var lo = 0f
                         var hi = 1f
                         var edge = 0f
@@ -420,7 +420,7 @@ private fun GlassInk.switchRail(
                     val inv = 1f / sqrt(maxOf(gx*gx + gy*gy, .000001f))
                     val a = 3.8f * t*t*(3f - 2f*t)
                     val k = sqrt(2.25f + 1.25f*a*a)
-                    val flow = .93f + .14f*frame[2] + .12f*gx*inv*frame[31]
+                    val flow = .93f + .14f*frame[2] + .20f*gx*inv*frame[31] + .055f*frame[31]*frame[31]
                     val ray = power * flow * inv * a*(k-1f)/(k+a*a)
                     x += .7f * (sx - gx*ray - x)
                     y += .7f * (sy - gy*ray - y)
@@ -517,7 +517,7 @@ private fun DrawScope.lens(
         val arcHeight = diameter*(1f - direction*slope*(half-r*.36f))
         val arc = Offset(if (side == 0) innerX else half - inset - diameter, -arcHeight*.5f)
         val arcSize = Size(diameter, arcHeight)
-        val angle = (if (side == 0) 197f else 12f) + 9f * gleam
+        val angle = (if (side == 0) 197f else 12f) + 14f * gleam
         drawArc(white, angle, 42f + 14f*lift, false, arc, arcSize,
             alpha = .74f + .24f*lift, style = ink.glint)
     }

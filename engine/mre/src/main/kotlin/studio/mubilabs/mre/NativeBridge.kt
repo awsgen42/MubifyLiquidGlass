@@ -33,6 +33,7 @@ internal class Scene(private val kind: Int, initial: Float) {
     private val memory = ByteBuffer.allocateDirect(NativeBridge.capacity())
     private val raw = FloatArray(32)
     private val frame = FloatArray(32)
+    private val budget = DispersionBudget()
     private var optics = MreOptics()
     private var revision by mutableIntStateOf(0)
     // This callback and all state changes run on the UI thread. The render
@@ -83,6 +84,10 @@ internal class Scene(private val kind: Int, initial: Float) {
     // frame clock has settled and the next dirty mask would be zero.
     private fun publish() {
         optics.project(kind, raw, frame)
+        // Blend the immediate speed with the slower wake on both backends.
+        val wake = frame[31]
+        frame[31] = (wake + .18f * optics.stretch * frame[3] * (1f - kotlin.math.abs(wake))).coerceIn(-1f, 1f)
+        frame[8] *= budget.gain
         revision++
         refresh()
     }
@@ -102,7 +107,8 @@ internal class Scene(private val kind: Int, initial: Float) {
                 val active = NativeBridge.advance(memory, if (still) 0f else dt / rate,
                     kind, target, phase, still, raw)
                 if (!held) phase = RELEASE
-                if (raw[10] != 0f) publish()
+                val qualityChanged = budget.sample(dt, first)
+                if (raw[10] != 0f || qualityChanged) publish()
             } while (active)
         }
     }
@@ -120,4 +126,22 @@ internal class Scene(private val kind: Int, initial: Float) {
         scene.drive(view.display?.refreshRate ?: 60f, coroutineContext[MotionDurationScale])
     }
     return scene
+}
+
+// Use UI frame intervals as a pressure signal. Ignore time between gestures.
+// Hysteresis keeps the extra RGB samples off until cadence stabilizes.
+internal class DispersionBudget {
+    private var pressure = 0
+    private var economy = false
+    var gain = 1f
+        private set
+
+    fun sample(dt: Float, interval: Float): Boolean {
+        pressure = (pressure + if (dt > 1.5f * interval) 4 else -1).coerceIn(0, 16)
+        if (pressure >= 12) economy = true
+        if (pressure == 0) economy = false
+        val old = gain
+        gain = (gain + if (economy) -.25f else .125f).coerceIn(0f, 1f)
+        return gain != old
+    }
 }
