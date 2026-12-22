@@ -33,37 +33,6 @@ void Engine::Flow::follow(float v1, float v2, float v3, float v4, float dt) noex
     strain = unit(relax(strain, absf(a), absf(b), absf(c), absf(d)));
 }
 
-// Integrate the second-order system x'' = w²(target - x) - 2*z*w*x'.
-// Fourth-order Runge-Kutta in bounded substeps keeps release and reversal
-// continuous even on irregular frame intervals, without a math runtime.
-void Engine::Spring::integrate(float to, float omega, float damping, float dt,
-                               Flow* flow) noexcept {
-    if (x == to && v == 0.f) {
-        if (flow && flow->strain > 0.f) flow->follow(0.f, 0.f, 0.f, 0.f, dt);
-        return;
-    }
-    const float k = omega * omega;
-    const float c = 2.f * damping * omega;
-    const auto acceleration = [=](float p, float rate) { return k * (to - p) - c * rate; };
-    const float half = .5f * dt;
-    const float a1 = acceleration(x, v);
-    const float v2 = v + half * a1;
-    const float a2 = acceleration(x + half * v, v2);
-    const float v3 = v + half * a2;
-    const float a3 = acceleration(x + half * v2, v3);
-    const float v4 = v + dt * a3;
-    const float a4 = acceleration(x + dt * v3, v4);
-    if (flow) flow->follow(v, v2, v3, v4, dt);
-    x += (dt / 6.f) * (v + 2.f * (v2 + v3) + v4);
-    v += (dt / 6.f) * (a1 + 2.f * (a2 + a3) + a4);
-}
-
-bool Engine::Spring::settle(float to) noexcept {
-    if (absf(x - to) > .00012f || absf(v) > .003f) return false;
-    snap(to);
-    return true;
-}
-
 void Engine::reset(int tab, float value) noexcept {
     seedTab_ = clamp(static_cast<float>(tab), 0.f, 2.f);
     seedValue_ = unit(value);
@@ -134,7 +103,7 @@ bool Engine::step(float dtSeconds, int kind, float target, int phase,
     const float follow = held ? (nav ? 75.f : 94.f) : (nav ? 23.f : (toggle ? 31.f : 34.f));
     const float damping = held ? 1.f : (toggle ? .94f : .86f);
     while (time > 0.f) {
-        constexpr float maxStep = 1.f / 240.f;
+        constexpr float maxStep = Spring::maxStep;
         float h = time < maxStep ? time : maxStep;
         if (pulse_ > 0.f && pulse_ < h) h = pulse_;
         if (coast_ > 0.f && coast_ < h) h = coast_;

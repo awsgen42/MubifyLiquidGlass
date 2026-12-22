@@ -3,6 +3,7 @@
 #include "../../main/cpp/mre.h"
 #include <assert.h>
 #include <stdio.h>
+#include <initializer_list>
 
 namespace {
 using E = mre::Engine;
@@ -296,9 +297,39 @@ void robustInputs() {
         d.step(dt, target, (seed >> 15) & 3, (i % 29) == 0);
     }
 }
+void scalarMotion() {
+    using S = mre::Spring;
+    for (auto response : {S::Response::Navigation, S::Response::Control,
+                          S::Response::Toggle, S::Response::Tracking}) {
+        S a, b, c;
+        for (int tick = 0; tick < 12; ++tick) {
+            const float target = tick < 3 ? 1.f : .1f;
+            for (int j = 0; j < 2; ++j) a.advance(target, 1.f / 60, response);
+            for (int j = 0; j < 3; ++j) b.advance(target, 1.f / 90, response);
+            for (int j = 0; j < 4; ++j) c.advance(target, 1.f / 120, response);
+            assert(near(a.position(), b.position(), .0001f));
+            assert(near(a.position(), c.position(), .0001f));
+        }
+        for (int i = 0; i < 120; ++i) a.advance(.1f, 1.f / 120, response);
+        assert(!a.advance(.1f, 0.f, response));
+        assert(a.position() == .1f && a.velocity() == 0.f);
+        a.advance(1.f, .02f, response);
+        const float speed = a.velocity();
+        assert(speed > 0.f);
+        a.advance(0.f, 0.f, response);
+        assert(a.velocity() == speed);
+        assert(!a.advance(.7f, .02f, response, true));
+        assert(a.position() == .7f && a.velocity() == 0.f);
+    }
+    S slow, paused;
+    slow.advance(1.f, .1f);
+    paused.advance(1.f, 4.f);
+    assert(slow.position() == paused.position());
+}
 } // namespace
 
 int main() {
+    scalarMotion();
     holdAndRelease();
     pulseAndRetarget();
     sliderMotion();
@@ -313,6 +344,6 @@ int main() {
     liquidReversal(E::Switch);
     directionalSymmetry();
     robustInputs();
-    puts("MRE host tests passed (14 groups including 32,000 mixed input frames)");
+    puts("MRE host tests passed (15 groups including 32,000 mixed input frames)");
     return 0;
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "spring.h"
 
 namespace mre {
 
@@ -41,13 +42,6 @@ private:
         float speed(float velocity) const noexcept;
         void follow(float v1, float v2, float v3, float v4, float dt) noexcept;
         void clear() noexcept { direction = strain = 0.f; }
-    };
-    struct Spring {
-        float x, v;
-        void snap(float to) noexcept { x = to; v = 0.f; }
-        void integrate(float to, float omega, float damping, float dt,
-                       Flow* flow = nullptr) noexcept;
-        bool settle(float to) noexcept;
     };
     // Parent-first bounds. A child center is relative to its parent's center.
     struct Layer {
