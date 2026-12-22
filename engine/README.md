@@ -1,6 +1,47 @@
-# Mubify Render Engine V2 · Phase 05
+# Mubify Render Engine V2 · Phase 06
 
-MRE V2 Lab 05 by MubiLabs is an Android 8+ development build. Its application ID is `studio.mubilabs.mre.demo.v2phase05`. You can keep Phase 04 installed. The APK in the repository's downloads directory belongs to Phase 07 of the older series.
+MRE V2 Lab 06 by MubiLabs is an Android 8+ development build. Its application ID is `studio.mubilabs.mre.demo.v2phase06`. Phase 05 can stay installed. The downloads directory contains a build from the earlier series.
+
+## Glass overlays
+
+[Porto Luna](mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/OverlayStudio.kt) combines four Compose components in one editing flow. The app draws the [harbor](mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/HarborArt.kt) locally. All favorites, edits and Undo actions are local demo state.
+
+| In the Overlays tab | What happens |
+| --- | --- |
+| Tap the sliders | [MreBottomSheet](mre/src/main/kotlin/studio/mubilabs/mre/MreBottomSheet.kt) opens. Drag or tap the handle to expand or collapse it. Drag down from the lower stop to close. The settings below the handle scroll independently. |
+| Enable Grid shortcut | [MreFloatingToolbar](mre/src/main/kotlin/studio/mubilabs/mre/MreFeedback.kt) grows from four tools to five. The extra grid button toggles guide lines. The component accepts three to five actions and scrolls on narrow screens. |
+| Tap the moon or star | Change lighting or toggle the favorite. [MreToast](mre/src/main/kotlin/studio/mubilabs/mre/MreFeedback.kt) offers Undo for the most recent toolbar change. The notice stays in the app and honors the accessibility timeout. |
+| Tap the curved arrow on the toolbar | [MreDialog](mre/src/main/kotlin/studio/mubilabs/mre/MreModal.kt) asks for confirmation. Reset restores the composition and toolbar, preserving the favorite. Undo restores the previous edit. Resetting an unchanged scene shows the error variant. |
+| Choose Light, Dark or AMOLED below the image | Change the lab theme. AMOLED uses a black page and dark glass. The icon in the header switches between light and dark. |
+| Turn on Reduce motion | The sheet, dialog, toolbar and feedback skip animated transitions. Drag input remains available. |
+
+The sheet uses 270 dp and 440 dp stops where space allows. It shrinks them in compact windows. `MreSheetMotion.landing` projects the vertical release velocity for 145 ms and caps its influence so a short flick from full height lands at the lower stop. The spring starts with the release velocity. Back, Escape and taps on the scrim request dismissal.
+
+### Using a confirmation dialog
+
+Keep the component in composition while changing `visible` so the exit animation can finish. The owner handles both dismissal and confirmation. The owner also supplies the previous value for Undo.
+
+```kotlin
+var ask by remember { mutableStateOf(false) }
+var zoomed by rememberSaveable { mutableStateOf(false) }
+MreButton("Reset view", onClick = { ask = true })
+MreDialog(
+    visible = ask,
+    onDismissRequest = { ask = false },
+    title = "Reset view?",
+    text = "Return to the original framing.",
+    confirmLabel = "Reset",
+    onConfirm = { zoomed = false; ask = false }
+)
+```
+
+For a repeated toast, advance `eventId` even if the message is unchanged. Set the message to null on dismissal. When the user taps Undo, the toast requests dismissal before invoking the action. A replacement notice may be installed by the action.
+
+### Material and validation
+
+The overlays use the [Canvas glass renderer](mre/src/main/kotlin/studio/mubilabs/mre/MenuGlass.kt) with a cached, reduced-resolution diffusion texture, a weighted nine-tap filter, a refractive mesh and a directional rim. Inline controls and modal windows map into the same `MreBackdrop` artwork. Beyond the shared image, the panel draws a tinted surface. Other apps and live screen pixels are never captured. Vulkan frame results belong to the earlier native controls.
+
+The Android JVM tests exercise [drag and dismissal](mre-demo/src/test/kotlin/studio/mubilabs/mre/demo/OverlayStudioTest.kt), [sheet release decisions](mre-demo/src/test/kotlin/studio/mubilabs/mre/demo/SheetMotionTest.kt), and [timeout replacement and toolbar input](mre-demo/src/test/kotlin/studio/mubilabs/mre/demo/FeedbackTest.kt). Their images are produced from the activity and popup windows by Robolectric with native graphics. Hardware latency, device-specific insets and actual frame rates need physical hardware.
 
 ## Glass menus
 

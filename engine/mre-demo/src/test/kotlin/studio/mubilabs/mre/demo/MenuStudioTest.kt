@@ -34,6 +34,10 @@ import java.io.File
 class MenuStudioTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
+    @org.junit.Before fun selectMenus() {
+        ui.onNodeWithText("Menus").performClick()
+    }
+
     // A focusable Android popup is a separate window. Draw each attached
     // panel at its WindowManager position on the activity's actual canvas.
     private fun capture(name: String) = ui.runOnIdle {

@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import kotlin.math.ceil
 import kotlin.math.sqrt
 
@@ -32,18 +33,24 @@ internal fun Modifier.menuGlass(
     dark: Boolean,
     art: ArtLayer?,
     source: () -> Rect?,
-    optics: MreOptics
+    optics: MreOptics,
+    radiusDp: Dp = 24.dp,
+    overlay: Boolean = false
 ): Modifier = composed {
     val currentSource by rememberUpdatedState(source)
-    remember(dark, art, optics) {
+    remember(dark, art, optics, radiusDp, overlay) {
         val bitmap = art?.bitmap
         Modifier.drawWithCache {
-            val radius = minOf(24.dp.toPx(), size.minDimension * .5f)
+            val radius = minOf(radiusDp.toPx(), size.minDimension * .5f)
             val panel = Path().apply {
                 addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(radius)))
             }
             val tint = if (dark) Color(0xFF101827) else Color(0xFFF8FAFF)
-            val veil = Brush.verticalGradient(
+            val veil = if (overlay) Brush.verticalGradient(
+                0f to tint.copy(alpha = if (dark) .58f else .61f),
+                .56f to tint.copy(alpha = if (dark) .75f else .78f),
+                1f to tint.copy(alpha = if (dark) .66f else .68f)
+            ) else Brush.verticalGradient(
                 0f to tint.copy(alpha = if (dark) .72f else .77f),
                 .48f to tint.copy(alpha = if (dark) .82f else .84f),
                 1f to tint.copy(alpha = if (dark) .77f else .72f)
@@ -59,6 +66,13 @@ internal fun Modifier.menuGlass(
                 0f to Color.White.copy(alpha = if (dark) .12f else .44f),
                 1f to Color.Transparent, startY = 0f, endY = 12.dp.toPx()
             )
+            val rim = Brush.linearGradient(
+                0f to Color.White.copy(alpha = .19f),
+                .35f to Color.Transparent, .68f to Color.Transparent,
+                1f to Color(0xffA1DCFF).copy(alpha = .23f),
+                start = Offset(size.width, 0f), end = Offset(0f, size.height)
+            )
+            val rimWidth = 3.dp.toPx()
             val pen = Stroke(.95.dp.toPx())
             val inset = pen.width * .5f
             val bounds = Size(size.width - pen.width, size.height - pen.width)
@@ -77,6 +91,7 @@ internal fun Modifier.menuGlass(
                     }
                     drawRect(veil)
                     drawRect(shine)
+                    if (overlay) drawRoundRect(rim, cornerRadius=CornerRadius(radius),style=Stroke(rimWidth))
                     drawRoundRect(glint, Offset(inset, inset), bounds,
                         CornerRadius(radius - inset), style = pen)
                 }
@@ -138,16 +153,17 @@ private class MenuLens(
             val fy = rows / height
             matrix.setScale(sx * fx, sy * fy)
             matrix.postTranslate((margin - rect.left * sx) * fx, (margin - rect.top * sy) * fy)
-            // Nine bilinear taps on the low-resolution target. Running weights
-            // give equal contributions without an extra accumulation layer.
-            var count = 0
+            // A separable [1, 2, 1] kernel in one nine-tap pass. Bilinear
+            // filtering softens high-contrast detail under fine text.
+            var weight = 0
             for (j in -1..1) for (i in -1..1) {
-                matrix.postTranslate(i * .85f, j * .85f)
+                val tap = (if (i == 0) 2 else 1) * (if (j == 0) 2 else 1)
+                matrix.postTranslate(i * 1.35f, j * 1.35f)
                 sampler.setLocalMatrix(matrix)
-                count++
-                sample.alpha = 255 / count
+                weight += tap
+                sample.alpha = (255 * tap + weight/2) / weight
                 buffer.drawPaint(sample)
-                matrix.postTranslate(-i * .85f, -j * .85f)
+                matrix.postTranslate(-i * 1.35f, -j * 1.35f)
             }
             previous = rect
         }

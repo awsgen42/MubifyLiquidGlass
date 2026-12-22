@@ -1,8 +1,8 @@
-# MubifyLiquidGlass V2 · Phase 05
+# MubifyLiquidGlass V2 · Phase 06
 
-**[Glass menus and build guide](engine/)** · [Menu API](engine/mre/src/main/kotlin/studio/mubilabs/mre/MreMenus.kt) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+**[Glass overlays and build guide](engine/)** · [Interactive example](engine/mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/OverlayStudio.kt) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-In **MRE V2 Lab 05**, open **Menus** and hold the lake illustration to bring up scene actions. Use the light selector to compare the same view at three times of day. The info button opens a popover with live view options. Switch to **Controls** for the previous demo. The installation guide below covers the stable library.
+**MRE V2 Lab 06** opens on an illustrated harbor. Choose the sliders on the floating toolbar, then drag the sheet up and enable the grid shortcut. Change the lighting, reset the scene and tap Undo to bring your previous edits back. The earlier demos are available in the tab strip. The installation instructions below apply to the stable library.
 
 ---
 

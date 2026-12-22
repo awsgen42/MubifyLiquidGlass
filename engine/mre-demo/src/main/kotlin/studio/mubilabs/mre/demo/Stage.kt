@@ -29,9 +29,9 @@ internal fun Modes(current: Int, dark: Boolean, onSelect: (Int) -> Unit) {
     val accent = if (dark) Color(0xFF92C9FF) else Color(0xFF095DD2)
     BoxWithConstraints(Modifier.fillMaxWidth().clip(CircleShape).background(rail).padding(4.dp)) {
         val factor = androidx.compose.ui.platform.LocalDensity.current.fontScale
-        val slot = maxOf(57.dp * factor, maxWidth / 6)
+        val slot = maxOf(49.dp * factor, maxWidth / 7)
         Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup()) {
-            listOf(5 to "Menus", 4 to "Controls", 2 to "Patterns", 0 to "Journal", 1 to "Photo", 3 to "Buttons").forEach { (index, label) ->
+            listOf(6 to "Overlays", 5 to "Menus", 4 to "Controls", 2 to "Patterns", 0 to "Journal", 1 to "Photo", 3 to "Buttons").forEach { (index, label) ->
                 val selected = current == index
                 Box(Modifier.width(slot).height(44.dp).clip(CircleShape)
                     .background(if (selected) button else Color.Transparent)

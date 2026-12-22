@@ -43,13 +43,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            var dark by rememberSaveable { mutableStateOf(false) }
+            var appearance by rememberSaveable { mutableIntStateOf(0) }
+            val dark = appearance != 0
             LaunchedEffect(dark) {
                 val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                     else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.BLACK)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
-            Lab(dark) { dark = !dark }
+            Lab(appearance) { appearance = it }
         }
     }
 }
@@ -72,7 +73,9 @@ private fun RoundAction(icon: String, name: String, dark: Boolean, reduced: Bool
 }
 
 @Composable
-private fun Lab(dark: Boolean, theme: () -> Unit) {
+private fun Lab(appearance: Int, changeTheme: (Int) -> Unit) {
+    val dark = appearance != 0
+    val oled = appearance == 2
     var tuning by rememberSaveable(stateSaver=opticalState) { mutableStateOf(MreOptics()) }
     var tabCount by rememberSaveable { mutableIntStateOf(3) }
     val tabs = remember(tabCount) { destinations.take(tabCount) }
@@ -85,7 +88,9 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
     var switchBackend by remember { mutableStateOf(MreRenderer.Starting) }
     var grid by rememberSaveable { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var mode by remember { mutableIntStateOf(5) }
+    var mode by remember { mutableIntStateOf(6) }
+    val overlays = mode == 6
+    val glassOnly = overlays || mode == 5
     val menus = mode == 5
     val menuState = rememberSaveableStateHolder()
     var menuRevision by rememberSaveable { mutableIntStateOf(0) }
@@ -118,8 +123,8 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
     }
     val intensity = trial?.value ?: userIntensity
     val vulkan = trial?.vulkan ?: preferGpu
-    val page = if (dark) Color(0xFF090F1B) else Color(0xFFF3F6FB)
-    val surface = if (dark) Color(0xFF171F30) else Color.White
+    val page = if (oled) Color.Black else if (dark) Color(0xFF090F1B) else Color(0xFFF3F6FB)
+    val surface = if (oled) Color(0xFF0B0B0C) else if (dark) Color(0xFF171F30) else Color.White
     val ink = if (dark) Color(0xFFF4F7FF) else textDay
     val muted = if (dark) Color(0xFFADC0D9) else Color(0xFF526580)
     val accent = if (dark) tint else blue
@@ -165,23 +170,26 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         ridges=4
                         guide=false
                         menuState.removeState("menus")
+                        menuState.removeState("overlays")
                         menuRevision++
-                        if (mode == 1) mode=5
+                        if (mode == 1) mode=6
                         cardIndex=0
                         playing=false
                         chosen=null
                         photoError=null
                     }
                     RoundAction(if(dark)"day" else "night",
-                        if(dark)"Switch to light theme" else "Switch to dark theme",dark,reduced,tuning,theme)
+                        if(dark)"Switch to light theme" else "Switch to dark theme",dark,reduced,tuning) {
+                        changeTheme(if (dark) 0 else 1)
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(accent,CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Label("V2 · PHASE 05",accent,11,FontWeight.Bold,spacing=1.6f)
+                    Label("V2 · PHASE 06",accent,11,FontWeight.Bold,spacing=1.6f)
                 }
-                Label(if(menus) "Glass menus" else if(studio) "Glass controls" else if(buttons) "Glass buttons" else "LiquidLens",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
+                Label(if(overlays) "Glass overlays" else if(menus) "Glass menus" else if(studio) "Glass controls" else if(buttons) "Glass buttons" else "LiquidLens",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
                 Spacer(Modifier.height(14.dp))
             }
             if (!running) {
@@ -193,7 +201,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         chosen = null
                     }
                 }
-                if (!menus && !buttons && !studio) {
+                if (!glassOnly && !buttons && !studio) {
                     TabCountPicker(tabCount, dark) { count ->
                         userTab = userTab.coerceAtMost(count - 1)
                         tabCount = count
@@ -203,7 +211,9 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
             }
             CompositionLocalProvider(LocalMreOptics provides tuning) {
-                if (menus) {
+                if (overlays) {
+                    menuState.SaveableStateProvider("overlays") { OverlayStudio(dark,reduced,menuRevision) }
+                } else if (menus) {
                     menuState.SaveableStateProvider("menus") { MenuStudio(dark,reduced,menuRevision) }
                 } else if (studio) {
                     ControlStudio(sky, { sky=it }, zoom, { zoom=it },
@@ -269,7 +279,8 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
             }
             if (!running) {
                 if (mode == 2 || studio) Spacer(Modifier.height(12.dp))
-                if (menus) MenuOptics(tuning,dark) { tuning=it }
+                if (overlays) ThemePicker(appearance,changeTheme)
+                if (glassOnly) MenuOptics(tuning,dark) { tuning=it }
                 else OpticsPanel(tuning,dark,reduced) { tuning=it }
                 Spacer(Modifier.height(12.dp))
             }
@@ -285,17 +296,17 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                             Label(it,ink,15,FontWeight.Medium)
                         }
                         Box(Modifier.padding(end=12.dp).fillMaxWidth().height(1.dp).background(outline))
-                        if (!menus) MreSwitch(vulkan, { preferGpu=it }, "Vulkan rendering",
+                        if (!glassOnly) MreSwitch(vulkan, { preferGpu=it }, "Vulkan rendering",
                             Modifier.fillMaxWidth(), dark=dark, reducedMotion=reduced,
                             preferVulkan=false) {
                             Label(it,ink,15,FontWeight.Medium)
                         }
-                        if (!menus && !studio) Row(Modifier.fillMaxWidth().padding(end=12.dp,top=2.dp)) {
+                        if (!glassOnly && !studio) Row(Modifier.fillMaxWidth().padding(end=12.dp,top=2.dp)) {
                             Backend(if (buttons) "Button" else "Navbar",navBackend,muted,accent,Modifier.weight(1f))
                             Backend(if (buttons) "Icon" else "Slider",sliderBackend,muted,accent,Modifier.weight(1f))
                             if (!buttons) Backend("Switch",switchBackend,muted,accent,Modifier.weight(1f))
                         }
-                        if (!menus && !studio && vulkan && trialBackend(navBackend,sliderBackend,switchBackend,buttons) == MreRenderer.Fallback) {
+                        if (!glassOnly && !studio && vulkan && trialBackend(navBackend,sliderBackend,switchBackend,buttons) == MreRenderer.Fallback) {
                             Label("Vulkan unavailable. Canvas is handling the affected controls.",muted,12,
                                 modifier=Modifier.padding(end=12.dp,top=10.dp))
                         }
@@ -303,7 +314,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            if (!menus && !studio) key(mode, tabCount) {
+            if (!glassOnly && !studio) key(mode, tabCount) {
                 FpsPanel(dark, vulkan, navBackend, sliderBackend, switchBackend, reduced,
                     counters, buttons) { trial = it }
             }
