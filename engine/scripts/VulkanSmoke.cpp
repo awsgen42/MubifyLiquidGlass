@@ -598,6 +598,37 @@ void verifyButton(Offscreen& renderer, const Image& bands, const Image& grid, ui
     verifyOptics(renderer,grid,hold,pulse);
 }
 
+// A screen-wide composer should magnify locally. Sampling proportional to
+// the width would pull pixels more than 50 px from their original positions.
+void verifyWideGlass(Offscreen& renderer) {
+    using E = mre::Engine;
+    Control header(E::Button,width);
+    Image text(width*artHeight,Pixel{255,255,255,255});
+    for (uint32_t y=0; y<artHeight; ++y) {
+        for (uint32_t x=0; x<width; ++x) {
+            if ((x >= 568 && x <= 608) || (x<440 && x%7<3)) text[y*width+x] = Pixel{9,9,9,255};
+        }
+    }
+    renderer.upload(text);
+    auto state = header.sample(.5f,E::Release,1);
+    state[22] = state[23] = 1.f;
+    state[9] = -1.f;
+    const auto flat = renderer.draw(state);
+    state[9] = .5f;
+    const auto zoom = renderer.draw(state);
+    const size_t at = width*buttonHeight/2;
+    check(difference(flat[at+600], zoom[at+600]) < 2, "excessive field shift in a wide lens");
+    check(difference(flat[at+600], flat[at+546]) > 75, "missing contrast in wide lens probe");
+
+    // Even at maximum bend and split, a fast flick cannot drag the clear
+    // center when the magnification control is zero.
+    state[9] = -1.f;
+    state[7] = state[13] = 1.f;
+    state[11] = state[12] = 1.5f;
+    const auto moving = renderer.draw(state);
+    for (size_t x=240; x<420; ++x)
+        check(difference(flat[at+x],moving[at+x]) < 2, "moving rim shifted central type");
+}
 void verifyMenu(Offscreen& renderer, const Image& bands, const Image& grid) {
     using E = mre::Engine;
     Control menu(E::Menu);
@@ -731,6 +762,7 @@ int main() {
     verifyButton(renderer,bands,grid,pillWidth);
     verifyButton(renderer,bands,grid,iconSize);
     verifyMenu(renderer,bands,grid);
+    verifyWideGlass(renderer);
     std::cout << "PASS: " << renderer.renders
               << " offscreen frames, alpha, motion, projection and independent optics\n";
 }

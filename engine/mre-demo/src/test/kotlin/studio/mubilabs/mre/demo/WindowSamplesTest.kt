@@ -113,7 +113,7 @@ class WindowSamplesTest {
         assertEquals(500, result.frames)
         assertEquals(100.0, result.fps, .0001)
         assertEquals(10.0, result.p95ms, .0001)
-        assertEquals(2, result.missed)
+        assertEquals(2, result.lostReports)
     }
 
     @Test fun computesNearestRankIntervalsAndClearsIdleDisplay() {
@@ -137,5 +137,68 @@ class WindowSamplesTest {
         assertEquals(1000, result.frames)
         assertEquals(200.0, result.fps, .0001)
         assertEquals(5.0, result.p95ms, .0001)
+    }
+
+    @Test fun separatesLongFramesFromMissedIntervalsAndUnknownReports() {
+        val samples = WindowSamples()
+        val period = 16_666_667L
+        var t = 1_000_000_000L
+        samples.add(t, 0, period, 60f)
+        t += period
+        samples.add(t, 0, period + 1, 60f) // long duration but no gap
+        t += period * 3
+        samples.add(t, 0, 5_000_000, 60f) // two missed intervals
+        t += period * 10
+        samples.add(t, 9, 5_000_000, 60f) // unobserved reports
+        val result = checkNotNull(samples.read(0L, t+1))
+        assertEquals(1, result.slowFrames)
+        assertEquals(2, result.missedIntervals)
+        assertEquals(9, result.lostReports)
+        assertEquals(50.0, result.p95ms, .001)
+    }
+
+    @Test fun refreshChangesUsePerFrameBudgetsAndSkipTransitionGap() {
+        val samples = WindowSamples()
+        samples.add(10_000_000, 0, 10_000_000, 60f)
+        samples.add(26_666_667, 0, 10_000_000, 60f)
+        samples.add(70_000_000, 0, 10_000_000, 120f)
+        samples.add(86_666_667, 0, 10_000_000, 120f)
+        val result = checkNotNull(samples.read(0, 100_000_000))
+        assertEquals(2, result.slowFrames)
+        assertEquals(1, result.missedIntervals)
+        assertEquals(0, result.lostReports)
+    }
+
+    @Test fun liveMeterExcludesIdleTimeAndComputesP95OnTheNewBurst() {
+        val samples = WindowSamples()
+        for (frame in 1L..12L) samples.add(frame * 10_000_000, 0, 40_000_000, 100f)
+        for (frame in 1L..12L) samples.add(700_000_000 + frame * 10_000_000, 0, 5_000_000, 100f)
+        val result = checkNotNull(samples.read(0, 830_000_000, live=true))
+        assertEquals(12, result.frames)
+        assertEquals(100.0, result.fps, .001)
+        assertEquals(10.0, result.p95ms, .001)
+        assertEquals(0, result.missedIntervals)
+        assertEquals(0, result.slowFrames)
+        assertNull(samples.read(0, 1_100_000_000, live=true))
+        val fixed = checkNotNull(samples.read(0, 830_000_000))
+        assertEquals(24, fixed.frames)
+        assertEquals(58, fixed.missedIntervals)
+    }
+
+    @Test fun unavailableBudgetsAndMissingGapsAreNotReportedAsZero() {
+        val samples = WindowSamples()
+        samples.add(100, 0, 5, Float.NaN)
+        samples.add(200, 3, 5, 0f)
+        val result = checkNotNull(samples.read(0, 300))
+        assertNull(result.slowFrames)
+        assertNull(result.missedIntervals)
+        assertEquals("—", result.p95Label)
+        assertEquals(3, result.lostReports)
+    }
+
+    @Test fun meterRedrawsCannotReviveAnIdleWindow() {
+        val samples = WindowSamples()
+        repeat(8) { samples.add((it + 1L) * 350_000_000, 0, 1_000_000, 120f) }
+        assertNull(samples.read(0L, 2_810_000_000L, live=true))
     }
 }

@@ -2,7 +2,9 @@ package studio.mubilabs.mre.demo
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.hardware.display.DisplayManager
 import android.os.Handler
+import android.os.Looper
 import android.os.HandlerThread
 import android.view.FrameMetrics
 import android.view.Window
@@ -38,22 +40,26 @@ import kotlin.math.sin
 
 internal data class Trial(val vulkan: Boolean, val tab: Int, val value: Float, val checked: Boolean)
 
-private const val SECOND = 1_000_000_000L
+internal const val SECOND = 1_000_000_000L
 private const val PASS = 5L * SECOND
 private const val VULKAN_FALLBACK = "All three controls need Vulkan. Toggle rendering to retry."
 
-internal data class Reading(val fps: Double, val frames: Int, val p95ms: Double, val missed: Int,
-                            val navbarHz: Double? = null, val sliderHz: Double? = null,
-                            val switchHz: Double? = null)
+internal data class Reading(
+    val fps: Double, val frames: Int, val p95ms: Double, val lostReports: Int,
+    val navbarHz: Double? = null, val sliderHz: Double? = null, val switchHz: Double? = null,
+    val slowFrames: Int? = null, val missedIntervals: Int? = null
+) {
+    val p95Label get() = if (p95ms.isFinite()) String.format(Locale.US, "%.1f ms", p95ms) else "—"
+}
 
 // Independent streams avoid attributing a delayed texture update to a new
 // backend. Callbacks fill ring buffers and never trigger a redraw.
-// Each scene owns its counters. In Buttons the three streams measure the
+// Each scene owns its counters. In Actions the three streams measure the
 // text button, icon button and menu respectively.
 internal class ControlCounters {
-    private val nav = Array(MreRenderer.values().size) { WindowSamples() }
-    private val slider = Array(nav.size) { WindowSamples() }
-    private val toggle = Array(nav.size) { WindowSamples() }
+    private val nav = Array(MreRenderer.values().size) { WindowSamples(trackPacing = false) }
+    private val slider = Array(nav.size) { WindowSamples(trackPacing = false) }
+    private val toggle = Array(nav.size) { WindowSamples(trackPacing = false) }
     val navbarFrame: (MreRenderer) -> Unit = { nav[it.ordinal].add(System.nanoTime(), 0) }
     val sliderFrame: (MreRenderer) -> Unit = { slider[it.ordinal].add(System.nanoTime(), 0) }
     val switchFrame: (MreRenderer) -> Unit = { toggle[it.ordinal].add(System.nanoTime(), 0) }
@@ -75,18 +81,31 @@ internal class ControlCounters {
 }
 private fun rate(hz: Double?) = hz?.roundToInt()?.toString() ?: "—"
 
-// FrameMetrics is recycled by Android. Copy only its rendered frame timestamp
-// and count of lost *reports*. Lost reports are not GPU frame drops.
-internal class WindowSamples {
+// Android recycles FrameMetrics. Store only timestamp, lost callback count,
+// refresh rate and whether the window exceeded its frame budget. Individual
+// control streams need timestamps only and skip the extra arrays and sorting.
+internal class WindowSamples(trackPacing: Boolean = true) {
     private val time = LongArray(4096)
     private val missing = IntArray(time.size)
+    private val period = if (trackPacing) LongArray(time.size) else null
+    private val slow = if (trackPacing) ByteArray(time.size) else null
+    private val gaps = if (trackPacing) LongArray(time.size) else null
     private var size = 0
     private var next = 0
 
-    @Synchronized fun add(ns: Long, lost: Int) {
+    @Synchronized fun add(ns: Long, lost: Int, durationNs: Long = -1L, refreshHz: Float = 0f) {
         if (ns <= 0 || (size > 0 && ns <= time[(next + time.size - 1) % time.size])) return
         time[next] = ns
         missing[next] = lost.coerceAtLeast(0)
+        if (period != null && slow != null) {
+            val budget = if (refreshHz in 10f..1000f) (SECOND / refreshHz.toDouble()).roundToInt() else 0
+            period[next] = budget.toLong()
+            slow[next] = when {
+                budget == 0 || durationNs <= 0L -> -1
+                durationNs > budget -> 1
+                else -> 0
+            }.toByte()
+        }
         next = (next + 1) % time.size
         size = minOf(time.size, size + 1)
     }
@@ -97,29 +116,76 @@ internal class WindowSamples {
         var lost = 0
         var last = 0L
         var first = 0L
-        val intervals = if (live) null else LongArray(size)
+        var gapCount = 0
+        var over = 0
+        var timed = 0
+        var comparable = 0
+        var skipped = 0
+        var newer = -1
         for (i in 1..size) {
             val index = (next + time.size - i) % time.size
             val stamp = time[index]
             if (stamp >= until) continue
             if (stamp < from) break
-            if (count == 0) last = stamp else intervals?.set(count - 1, first - stamp)
+            if (count == 0) {
+                last = stamp
+            } else {
+                val gap = first - stamp
+                // Only a continuous recent burst counts toward the live meter.
+                // Fixed benchmark windows retain long stalls.
+                if (live && gap >= SECOND / 4) break
+                // Missing reports belong to the newer callback. This gap can
+                // span several rendered frames and cannot indicate a skip.
+                if (gaps != null && period != null && missing[newer] == 0) {
+                    gaps[gapCount++] = gap
+                    val budget = period[index]
+                    if (budget > 0 && budget == period[newer]) {
+                        comparable++
+                        skipped += (gap.toDouble() / budget).roundToInt().coerceAtLeast(1) - 1
+                    }
+                }
+            }
+            if (slow != null && slow[index] >= 0) {
+                timed++
+                over += slow[index].toInt()
+            }
             first = stamp
+            newer = index
             count++
             lost += missing[index]
         }
         if (count < 2) return null
-        // A static page only redraws when a label changes. Never let the
-        // counter's own occasional invalidations sustain a bogus idle rate.
-        if (live) {
-            if (count < 6 || until - last > SECOND / 4 || last - first < SECOND / 10) return null
-            return Reading((count - 1).toDouble() * SECOND / (last - first), count, 0.0, lost)
-        }
-        val gaps = checkNotNull(intervals)
-        gaps.sort(0, count - 1)
-        val p95 = gaps[ceil(.95 * (count - 1)).toInt() - 1] / 1e6
-        return Reading(count.toDouble() * SECOND / (until - from), count, p95, lost)
+        // The label refreshes at most four times per second. Its own draws
+        // should never sustain a reading after user or engine activity stops.
+        if (live && (count < 6 || until - last > SECOND / 4 || last - first < SECOND / 10)) return null
+        val fps = if (live) (count - 1).toDouble() * SECOND / (last - first)
+            else count.toDouble() * SECOND / (until - from)
+        val p95 = if (gapCount > 0 && gaps != null) {
+            gaps.sort(0, gapCount)
+            gaps[ceil(.95 * gapCount).toInt() - 1] / 1e6
+        } else Double.NaN
+        return Reading(fps, count, p95, lost, slowFrames = over.takeIf { timed > 0 },
+            missedIntervals = skipped.takeIf { comparable > 0 })
     }
+}
+
+@Composable
+internal fun rememberDisplayHz(): Float {
+    val view = LocalView.current
+    val manager = LocalContext.current.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+    fun rate() = view.display?.refreshRate?.takeIf { it in 10f..1000f } ?: 0f
+    var hz by remember(view) { mutableFloatStateOf(rate()) }
+    DisposableEffect(view, manager) {
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayChanged(id: Int) { hz = rate() }
+            override fun onDisplayAdded(id: Int) { hz = rate() }
+            override fun onDisplayRemoved(id: Int) { hz = rate() }
+        }
+        manager?.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+        hz = rate()
+        onDispose { manager?.unregisterDisplayListener(listener) }
+    }
+    return hz
 }
 
 private tailrec fun Context.activity(): ComponentActivity? = when (this) {
@@ -129,7 +195,8 @@ private tailrec fun Context.activity(): ComponentActivity? = when (this) {
 }
 
 @Composable
-private fun rememberMeter(): WindowSamples? {
+internal fun rememberMeter(refreshHz: Float): WindowSamples? {
+    val currentHz by rememberUpdatedState(refreshHz)
     val host = LocalContext.current.activity()
     val view = LocalView.current
     var samples by remember(host, view) { mutableStateOf<WindowSamples?>(null) }
@@ -142,7 +209,8 @@ private fun rememberMeter(): WindowSamples? {
             val collector = WindowSamples()
             val worker = HandlerThread("MRE-window-metrics").apply { start() }
             val listener = Window.OnFrameMetricsAvailableListener { _, frame, missed ->
-                collector.add(frame.getMetric(FrameMetrics.VSYNC_TIMESTAMP), missed)
+                collector.add(frame.getMetric(FrameMetrics.VSYNC_TIMESTAMP), missed,
+                    frame.getMetric(FrameMetrics.TOTAL_DURATION), currentHz)
             }
             try {
                 window.addOnFrameMetricsAvailableListener(listener, Handler(worker.looper))
@@ -199,7 +267,8 @@ internal fun trialBackend(nav: MreRenderer, slider: MreRenderer, toggle: MreRend
 internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slider: MreRenderer,
                       switchBackend: MreRenderer, reduced: Boolean, counters: ControlCounters,
                       buttons: Boolean = false, onRun: (Trial?) -> Unit) {
-    val meter = rememberMeter()
+    val displayHz = rememberDisplayHz()
+    val meter = rememberMeter(displayHz)
     val publish by rememberUpdatedState(onRun)
     val actual by rememberUpdatedState(trialBackend(navbar, slider, switchBackend))
     val firstControl = if (buttons) "Button" else "Navbar"
@@ -207,7 +276,7 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
     val thirdControl = if (buttons) "Menu" else "Switch"
     var running by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    var live by remember { mutableStateOf<String?>(null) }
+    var live by remember { mutableStateOf<Reading?>(null) }
     var cadence by remember { mutableStateOf<String?>(null) }
     var gpu by remember { mutableStateOf<Reading?>(null) }
     var canvas by remember { mutableStateOf<Reading?>(null) }
@@ -227,7 +296,7 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
             val w = counters.switchRate(switchBackend, from, now, true)
             cadence = if (n == null && s == null && w == null) null else
                 "$firstControl ${rate(n)}/s  ·  $secondControl ${rate(s)}/s  ·  $thirdControl ${rate(w)}/s"
-            live = sample?.let { (if (it.missed > 0) "~" else "") + it.fps.roundToInt() + " FPS" }
+            live = sample
         }
     }
 
@@ -304,7 +373,7 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
                 }
                 if (useGpu) gpu = complete else canvas = complete
             }
-            message = if ((gpu?.missed ?: 0) + (canvas?.missed ?: 0) > 0)
+            message = if ((gpu?.lostReports ?: 0) + (canvas?.lostReports ?: 0) > 0)
                 "Some frame reports were lost. Rerun for a clean sample."
             else "Complete. P95 shows the 95th percentile frame interval."
         } finally {
@@ -324,21 +393,32 @@ internal fun FpsPanel(dark: Boolean, vulkan: Boolean, navbar: MreRenderer, slide
     Column(Modifier.fillMaxWidth().background(surface, shape).border(1.dp, line, shape).padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             MetricText("Window FPS", ink, 16, Modifier.weight(1f), true)
-            MetricText(live ?: if (meter == null) "—" else "Idle", accent, 15, bold = true)
+            if (displayHz > 0f) MetricText("${displayHz.roundToInt()} Hz", muted, 12, Modifier.padding(end=10.dp))
+            MetricText(live?.let { (if (it.lostReports > 0) "~" else "") + it.fps.roundToInt() + " FPS" }
+                ?: if (meter == null) "—" else "Idle", accent, 15, bold = true)
         }
-        MetricText(cadence ?: (if (buttons) "Button, icon and menu updates per second"
-            else "Control updates per second"), muted, 12)
+        val current = live
+        MetricText("P95 ${current?.p95Label ?: "—"}  ·  ${current?.slowFrames ?: "—"} slow  ·  ${current?.missedIntervals ?: "—"} est. missed", muted, 12)
+        MetricText(when {
+            current != null && current.lostReports > 0 -> "Lost metric reports  ${current.lostReports}"
+            cadence != null -> cadence.orEmpty()
+            buttons -> "Button, icon and menu updates per second"
+            else -> "Control updates per second"
+        }, muted, 12)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((name, reading) in listOf("Vulkan run" to gpu, "Canvas run" to canvas)) {
                 Column(Modifier.weight(1f).background(accent.copy(.075f), RoundedCornerShape(16.dp)).padding(12.dp)) {
                     MetricText(name, muted, 12)
                     MetricText(reading?.let {
-                        (if (it.missed > 0) "~" else "") + String.format(Locale.US,"%.1f FPS",it.fps)
+                        (if (it.lostReports > 0) "~" else "") + String.format(Locale.US,"%.1f FPS",it.fps)
                     } ?: "— FPS", ink, 17, bold = true)
                     MetricText(reading?.let { "${it.frames} frames" } ?: "5 seconds", muted, 12)
                     if (reading != null) {
-                        MetricText(String.format(Locale.US, "P95 %.1f ms", reading.p95ms), muted, 12)
+                        MetricText("P95 ${reading.p95Label}", muted, 12)
+                        MetricText("${reading.slowFrames ?: "—"} slow", muted, 12)
+                        MetricText("${reading.missedIntervals ?: "—"} est. missed", muted, 12)
+                        if (reading.lostReports > 0) MetricText("${reading.lostReports} lost reports", muted, 12)
                         Spacer(Modifier.height(5.dp))
                         MetricText("$firstControl ${rate(reading.navbarHz)}/s", muted, 12)
                         MetricText("$secondControl ${rate(reading.sliderHz)}/s", muted, 12)

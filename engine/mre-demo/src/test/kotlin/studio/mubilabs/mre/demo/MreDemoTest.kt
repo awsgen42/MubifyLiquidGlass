@@ -39,6 +39,10 @@ import org.robolectric.annotation.GraphicsMode
 class MreDemoTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
+    @org.junit.Before fun openControls() {
+        ui.onNodeWithContentDescription("Open controls").performClick()
+    }
+
     // Phase 08
     @Test fun tapMenuChangesOneActionAtATimeAndDismissesOutsideOrOnBack() = with(ui) {
         val more = onNodeWithContentDescription("More actions")

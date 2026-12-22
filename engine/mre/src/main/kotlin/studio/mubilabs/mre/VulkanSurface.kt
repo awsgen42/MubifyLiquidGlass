@@ -62,17 +62,37 @@ internal fun packFrame(p: FloatArray, width: Int, height: Int, density: Float,
     }
 }
 
-/** Each surface has one owner. Coalesce frames instead of building up a gesture
- * backlog when a swapchain is busy. Never hold the monitor while calling Vulkan.
- */
+// Device and queue access stays serialized even when TextureViews detach
+// out of order. Release the thread only after the final native close.
+private object RenderDispatcher {
+    private var thread: HandlerThread? = null
+    private var users = 0
+
+    @Synchronized fun acquire(): Handler {
+        val owner = thread ?: HandlerThread("MRE-Vulkan").apply { start() }.also { thread = it }
+        users++
+        return Handler(owner.looper)
+    }
+
+    @Synchronized fun release() {
+        check(users > 0)
+        if (--users == 0) {
+            thread?.quitSafely()
+            thread = null
+        }
+    }
+}
+
+// Each surface has one pending pose at most. Keep a distinct handler
+// for cancellation but share the render thread and its native resources.
 private class RenderWorker(
     private val texture: SurfaceTexture,
     private val kind: Int,
     private val firstSubmission: (RenderWorker) -> Unit,
     private val failed: (RenderWorker) -> Unit
 ) {
-    private val thread = HandlerThread("MRE-VK-$kind").apply { start() }
-    private val worker = Handler(thread.looper)
+    private val worker = RenderDispatcher.acquire()
+    private val candidate = FloatArray(24)
     private val lock = Any()
     private val latest = FloatArray(24)
     private val active = FloatArray(24)
@@ -123,7 +143,9 @@ private class RenderWorker(
     fun offer(width: Int, height: Int, density: Float, dark: Boolean, frame: FloatArray, art: BackdropFrame?) {
         if (closing || width <= 0 || height <= 0) return
         synchronized(lock) {
-            packFrame(latest, width, height, density, kind, dark, frame, art)
+            packFrame(candidate, width, height, density, kind, dark, frame, art)
+            if (art?.bitmap === latestBitmap && candidate.contentEquals(latest)) return
+            candidate.copyInto(latest)
             latestBitmap = art?.bitmap
             if (!queued) {
                 queued = true
@@ -142,7 +164,7 @@ private class RenderWorker(
                 handle = 0L
             } finally {
                 texture.release()
-                thread.quitSafely()
+                RenderDispatcher.release()
             }
         }
     }
@@ -266,9 +288,14 @@ internal fun GlassSurface(scene: Scene, kind: Int, dark: Boolean, preferVulkan: 
     }
     LaunchedEffect(state) { notify(state) }
     val layer = LocalArt.current
-    val anchor = layer?.anchor
+    val live = LocalLive.current
+    val anchor = layer?.anchor ?: live?.anchor
     var relative by remember(anchor) { mutableStateOf<Rect?>(null) }
-    val art = remember(layer, relative, rtl) { relative?.let { layer?.frame(it, rtl) } }
+    val art by remember(layer, live, rtl) {
+        derivedStateOf {
+            relative?.let { rect -> layer?.frame(rect,rtl) ?: live?.frame(rect,rtl) }
+        }
+    }
     val positioning = if (anchor == null) Modifier else Modifier.onGloballyPositioned {
         relative = anchor.relative(it)
     }

@@ -311,6 +311,33 @@ void liquidReversal(int kind) {
     assert(d.f[31] == 0.f && d.f[8] == 0.f && d.f[7] == .54f);
 }
 
+void velocityResponse() {
+    for (int kind = E::Navigation; kind <= E::Button; ++kind) {
+        Driver slow(kind), fast(kind);
+        const float start = kind == E::Navigation ? 1.f : .5f;
+        slow.settle(start, E::Drag);
+        fast.settle(start, E::Drag);
+        slow.step(.018f, start + .05f, E::Drag);
+        fast.step(.018f, start + .50f, E::Drag);
+        assert(fast.f[8] > slow.f[8]);
+        assert(fast.f[4] > slow.f[4]);
+        if (kind != E::Button) assert(fast.f[5] < slow.f[5]);
+        if (kind == E::Navigation) assert(fast.f[6] > slow.f[6]);
+        fast.settle(start + .50f, E::Drag);
+        slow.settle(start + .05f, E::Drag);
+        assert(fast.f[8] == 0.f && slow.f[8] == 0.f);
+        assert(fast.f[4] == slow.f[4] && fast.f[5] == slow.f[5]);
+    }
+    // The soft knee leaves the top of the range usable after normalized
+    // linear speed reaches 1. Quick flicks remain visibly distinguishable.
+    Driver nearMax(E::Slider), max(E::Slider);
+    nearMax.settle(.25f,E::Drag);
+    max.settle(.25f,E::Drag);
+    nearMax.step(.018f,.45f,E::Drag);
+    max.step(.018f,.80f,E::Drag);
+    assert(nearMax.f[3] > .90f && nearMax.f[3] < max.f[3] && max.f[3] == 1.f);
+}
+
 void directionalSymmetry() {
     Driver a(E::Navigation), b(E::Navigation);
     for (int i = 0; i < 160; ++i) {
@@ -364,8 +391,9 @@ int main() {
     liquidReversal(E::Navigation);
     liquidReversal(E::Slider);
     liquidReversal(E::Switch);
+    velocityResponse();
     directionalSymmetry();
     robustInputs();
-    puts("MRE host tests passed (17 groups including 32,000 mixed input frames)");
+    puts("MRE host tests passed (18 groups including 32,000 mixed input frames)");
     return 0;
 }

@@ -13,7 +13,13 @@ constexpr float unit(float n) { return clamp(n, 0.f, 1.f); }
 } // namespace
 
 float Engine::Flow::speed(float velocity) const noexcept {
-    return clamp(velocity * gain, -1.f, 1.f);
+    // A soft knee has matching derivatives at both endpoints. This avoids
+    // a sudden stop in the stretch and dispersion as a fast flick saturates.
+    const float v = velocity * gain;
+    const float t = unit(2.f * (1.25f - absf(v)));
+    if (t == 1.f) return v;
+    const float amount = 1.f - .25f*t*t;
+    return v < 0.f ? -amount : amount;
 }
 
 // Integrate a 12 ms relaxation alongside the position spring, using its four
@@ -196,14 +202,16 @@ void Engine::emit(float* out, bool reduced) noexcept {
     const float baseLift = unit(lift_.x);
     const float lift = menu ? load : baseLift + .42f * load * baseLift * (1.f - baseLift);
     const float shear = (.25f * lateral + .75f * flow_.direction) * lift;
-    const float strain = load * lift;
+    // The first samples of a flick stretch the glass before it fully lifts.
+    // As speed falls the stored strain relaxes, even during a sustained hold.
+    const float strain = load * (.24f + .76f * lift);
     // A circular icon and a pill share one isotropic pressure response.
     // Leave headroom for the 1.5x stretch setting in compact surfaces.
-    const float sx = menu ? 1.f + .028f * load : button ? 1.f + .11f * expansion :
+    const float sx = menu ? 1.f + .028f * load : button ? 1.f + .11f * expansion + .008f * strain :
         1.f + expansion * (nav ? .25f : (toggle ? .13f : .14f)) + .068f * strain;
     const float sy = menu ? 1.f + .020f * load : button ? sx :
-        1.f + expansion * (nav ? .30f : (toggle ? .175f : .20f)) - .032f * strain * expansion;
-    const float depth = nav ? (.025f * expansion + .022f * strain) : 0.f;
+        1.f + expansion * (nav ? .30f : (toggle ? .175f : .20f)) - .060f * strain * expansion;
+    const float depth = nav ? (.025f * expansion + .030f * strain) : 0.f;
     const float refraction = unit(.54f + .32f * lift + .14f * strain);
     // The elastic shape can lag. The color split must stop at zero velocity
     // and fade out near rest, even when the lens remains fully raised.

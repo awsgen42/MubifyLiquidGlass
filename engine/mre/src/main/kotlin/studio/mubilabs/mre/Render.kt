@@ -1,5 +1,10 @@
 package studio.mubilabs.mre
 
+import android.graphics.BitmapShader
+import android.graphics.Shader
+import android.os.Build
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.PorterDuff
@@ -47,6 +52,7 @@ private class GlassInk {
     val contact = Stroke(3.8f)
     val penumbra = Stroke(7.8f)
     val glint = Stroke(1.45f, cap = StrokeCap.Round)
+    val shoulderGlint = Stroke(2.45f, cap = StrokeCap.Round)
     val light = Brush.verticalGradient(
         0f to white.copy(.89f), 1f to white.copy(.62f), startY = -34f, endY = 34f
     )
@@ -71,15 +77,146 @@ private val inkCache = object : ThreadLocal<GlassInk>() {
     override fun initialValue() = GlassInk()
 }
 
-// drawBitmapMesh has a regular *source* grid. Invert the fragment shader's
-// sample transform at the bevel, where a naive forward offset folds the mesh.
-// Reuse three bounded coordinate buffers. No bitmap copies or readbacks.
+// The vertices belong to the lens, not the source image. A 44 dp button
+// gets the same bevel detail over a tall, moving feed as over a tiny icon.
+// Only the texture transform changes while a stationary lens scrolls.
+private class LensGrid(private val cols: Int, private val rows: Int) {
+    private val positions = FloatArray((cols+1)*(rows+1)*2)
+    private val coords = FloatArray(positions.size)
+    private val split = FloatArray(positions.size)
+    private val tex = FloatArray(positions.size)
+    private val indices = ShortArray(cols*rows*6).also { triangles ->
+        var k = 0
+        for (j in 0 until rows) for (i in 0 until cols) {
+            val a = j*(cols+1)+i
+            val c = a + cols + 1
+            triangles[k++] = a.toShort()
+            triangles[k++] = (a+1).toShort()
+            triangles[k++] = c.toShort()
+            triangles[k++] = c.toShort()
+            triangles[k++] = (a+1).toShort()
+            triangles[k++] = (c+1).toShort()
+        }
+    }
+    private val xs = knots(cols)
+    private val ys = knots(rows)
+    private fun knots(count: Int) = FloatArray(count+1) {
+        val u = it * 2f / count - 1f
+        u * (1.35f - .35f*u*u) // denser near the two curved lips
+    }
+
+    private var lastW = -1f
+    private var lastH = -1f
+    private var lastR = 0f
+    private var lastSlope = 0f
+    private var lastZoom = 0f
+    private var lastDepth = 0f
+    private var lastLift = 0f
+    private var lastFlex = 0f
+    private var lastPrism = 0f
+
+    fun project(half: Float, h: Float, radius: Float, slope: Float, zoom: Float,
+                depth: Float, lift: Float, flex: Float, prism: Float, nav: Boolean) {
+        if (lastW == half && lastH == h && lastR == radius && lastSlope == slope &&
+            lastZoom == zoom && lastDepth == depth && lastLift == lift &&
+            lastFlex == flex && lastPrism == prism) return
+        lastW = half
+        lastH = h
+        lastR = radius
+        lastSlope = slope
+        lastZoom = zoom
+        lastDepth = depth
+        lastLift = lift
+        lastFlex = flex
+        lastPrism = prism
+        val focal = 1.4f * radius
+        val axisX = half-radius
+        val axisY = h-radius
+        val band = minOf(if (nav) 12.5f else 8.5f, radius*.6f)
+        val inner = radius-band
+        var k = 0
+        for (j in ys.indices) {
+            val qy = ys[j]*(h+1f)
+            val ny = qy - qy.coerceIn(-axisY,axisY)
+            for (i in xs.indices) {
+                val x = xs[i]*(half+1f)
+                val aspect = 1f + slope*x.coerceIn(-half,half)
+                val y = qy*aspect
+                positions[k] = x
+                positions[k+1] = y
+                val scale = 1f - zoom*focal/(focal+sqrt(x*x+y*y))
+                var u = x*scale
+                var v = y*scale
+                var du = 0f
+                var dv = 0f
+                val nx = x - x.coerceIn(-axisX,axisX)
+                val rr = nx*nx + ny*ny
+                if (rr > inner*inner) {
+                    val gy = ny/aspect
+                    val gx = nx - slope*qy*gy
+                    val inv = 1f/sqrt(gx*gx + gy*gy)
+                    val ux = gx*inv
+                    val uy = gy*inv
+                    val t = ((sqrt(rr)-inner)/band).coerceAtMost(1f)
+                    val edge = t*t*(3f-2f*t)
+                    val a = edge*(2.4f + 2.2f*edge)
+                    val n = sqrt(2.25f + 1.25f*a*a)
+                    val flow = .94f + .16f*lift + .18f*ux*flex
+                    val ray = depth*flow*a*(n-1f)/(n+a*a)
+                    u += ux*ray
+                    v += uy*ray
+                    if (prism != 0f) {
+                        val d = 1.38f*prism*a*(.22f + .78f*abs(ux))/sqrt(1f+a*a)
+                        du = ux*d
+                        dv = uy*d
+                    }
+                }
+                coords[k] = u
+                coords[k+1] = v
+                split[k] = du
+                split[k+1] = dv
+                k += 2
+            }
+        }
+    }
+
+    fun paint(canvas: android.graphics.Canvas, shader: BitmapShader, paint: Paint,
+              u: Float, v: Float, dx: Float, dy: Float, channel: Float) {
+        var i = 0
+        while (i < tex.size) {
+            tex[i] = u + (coords[i] + channel*split[i])*dx
+            tex[i+1] = v + (coords[i+1] + channel*split[i+1])*dy
+            i += 2
+        }
+        paint.shader = shader
+        try {
+            canvas.drawVertices(android.graphics.Canvas.VertexMode.TRIANGLES, positions.size,
+                positions, 0, tex, 0, null, 0, indices, 0, indices.size, paint)
+        } finally {
+            paint.shader = null
+        }
+    }
+}
+
+// Android 8 and 9 lack hardware support for drawVertices. Their bitmap
+// mesh needs a regular source grid. Bound its size for long documents.
+private class LegacyGrid {
+    val cols = 72
+    val rows = 240
+    val green = FloatArray((cols + 1)*(rows + 1)*2)
+    val red = FloatArray(green.size)
+    val blue = FloatArray(green.size)
+}
+
 private class Transmission {
-    private val cols = 100
-    private val rows = 60
-    private val green = FloatArray((cols + 1)*(rows + 1)*2)
-    private val red = FloatArray(green.size)
-    private val blue = FloatArray(green.size)
+    private val navGrid by lazy(LazyThreadSafetyMode.NONE) { LensGrid(56,28) }
+    private val panelGrid by lazy(LazyThreadSafetyMode.NONE) { LensGrid(72,54) }
+    private val compactGrid by lazy(LazyThreadSafetyMode.NONE) { LensGrid(24,18) }
+    private val pillGrid by lazy(LazyThreadSafetyMode.NONE) { LensGrid(56,20) }
+    private val wideGrid by lazy(LazyThreadSafetyMode.NONE) { LensGrid(96,20) }
+    private val legacy by lazy(LazyThreadSafetyMode.NONE) { LegacyGrid() }
+    // Weak on both sides since the shader itself owns its bitmap.
+    private val shaders = WeakHashMap<android.graphics.Bitmap,WeakReference<BitmapShader>>()
     private val clearPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private fun channel(index: Int) = Paint(Paint.FILTER_BITMAP_FLAG).apply {
         val matrix = FloatArray(20)
@@ -110,16 +247,61 @@ private class Transmission {
         val band = minOf(if (nav) 12.5f else 8.5f, radius*.60f)
         val power = frame[7]
         val flex = frame[31]
-        val magnification = frame[4] * (1f + frame[5])
-        val zoom = 1f - magnification*.26f
-        val shift = flex*power
+        val zoom = frame[4] * (1f + frame[5]) * .31f
         val depth = power*(if (nav) 19f else 12.5f)
         val prism = frame[8] * (if (frame[3] < 0f) -1f else 1f)
         val rgb = abs(prism) > .045f
-        // Keep menu tessellation constant across the entire open/close motion.
-        val lines = if (fullMesh) rows else 26
         val px = size.width / density / art.width
         val py = size.height / density / art.height
+        val canvas = drawContext.canvas.nativeCanvas
+        if (Build.VERSION.SDK_INT >= 29 || !canvas.isHardwareAccelerated) {
+            val grid = when {
+                nav -> navGrid
+                fullMesh -> panelGrid
+                half > 96f -> wideGrid
+                half > 38f -> pillGrid
+                else -> compactGrid
+            }
+            val shader = shaders[art.bitmap]?.get() ?: BitmapShader(art.bitmap,
+                Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).also { shaders[art.bitmap] = WeakReference(it) }
+            grid.project(half,h,radius,slope,zoom,depth,frame[2],flex,if (rgb) prism else 0f,nav)
+            val u = art.left + cx/px
+            val v = art.top + (size.height/(2f*density) + cy)/py
+            val save = canvas.save()
+            try {
+                canvas.clipPath(path.asAndroidPath())
+                if (rgb) {
+                    val layer = canvas.saveLayer(-half,-1.16f*h,half,1.16f*h,null)
+                    grid.paint(canvas,shader,greenPaint,u,v,1f/px,1f/py,0f)
+                    grid.paint(canvas,shader,redPaint,u,v,1f/px,1f/py,1f)
+                    grid.paint(canvas,shader,bluePaint,u,v,1f/px,1f/py,-1f)
+                    canvas.restoreToCount(layer)
+                } else {
+                    grid.paint(canvas,shader,clearPaint,u,v,1f/px,1f/py,0f)
+                }
+                if (nav) scale(half, h*1.16f, pivot = Offset.Zero) {
+                    drawRect(if (dark) darkBacking else lightBacking,
+                        topLeft = Offset(-1f,-1f), size = Size(2f,2f))
+                }
+            } finally {
+                canvas.restoreToCount(save)
+            }
+            return@with
+        }
+
+        val cols = legacy.cols
+        val green = legacy.green
+        val red = legacy.red
+        val blue = legacy.blue
+        val lines = (art.bitmap.height * py / 5f).toInt().coerceIn(if (fullMesh) 60 else 26, legacy.rows)
+        val focal = 1.4f * radius
+        // Solve r' = r*(1-zoom*focal/(focal+r)) for r/r'. Rationalizing
+        // the quadratic keeps the central sample well-defined at r' = 0.
+        fun inverseScale(x: Float, y: Float): Float {
+            val d = sqrt(x*x+y*y)
+            val b = d + focal*(1f-zoom)
+            return 1f + (2f*zoom*focal)/(b + sqrt(b*b + 4f*zoom*focal*d))
+        }
         val x0 = -art.left*px - cx
         val y0 = -art.top*py - size.height/(2f*density) - cy
         val dx = art.bitmap.width*px/cols
@@ -134,8 +316,9 @@ private class Transmission {
                 var splitX = 0f
                 var splitY = 0f
                 if (abs(sx) < half + 2f*depth + 8f && abs(sy) < h*1.16f + 2f*depth + 8f) {
-                    x = (sx + 1.4f*shift)/zoom
-                    y = sy/zoom
+                    val scale = inverseScale(sx,sy)
+                    x = sx*scale
+                    y = sy*scale
                     val aspect = 1f + slope*x.coerceIn(-half,half)
                     val qy = y/aspect
                     val nx = x - x.coerceIn(-axisX,axisX)
@@ -147,7 +330,7 @@ private class Transmission {
                         val inv = 1f/sqrt(gx*gx + gy*gy)
                         val ux = gx*inv
                         val uy = gy*inv
-                        val flow = depth*(.93f + .14f*frame[2] + .12f*ux*flex)
+                        val flow = depth*(.94f + .16f*frame[2] + .18f*ux*flex)
                         var lo = 0f
                         var hi = 1f
                         var edge = 0f
@@ -156,12 +339,14 @@ private class Transmission {
                         repeat(7) {
                             val t = (lo+hi)*.5f
                             edge = t*t*(3f-2f*t)
-                            val a = 3.8f*edge
+                            val a = edge*(2.4f + 2.2f*edge)
                             val k = sqrt(2.25f+1.25f*a*a)
                             val ray = flow*a*(k-1f)/(k+a*a)
-                            val stretch = 1f/(zoom+.13f*magnification*edge)
-                            x = (sx + shift*(1.4f+1.8f*edge) - ux*ray)*stretch
-                            y = (sy - uy*ray)*stretch
+                            val u = sx - ux*ray
+                            val w = sy - uy*ray
+                            val stretch = inverseScale(u,w)
+                            x = u*stretch
+                            y = w*stretch
                             val rx = x - x.coerceIn(-axisX,axisX)
                             val v = y/(1f+slope*x.coerceIn(-half,half))
                             val ry = v - v.coerceIn(-axisY,axisY)
@@ -169,7 +354,8 @@ private class Transmission {
                             if (rx*rx + ry*ry > limit*limit) lo = t else hi = t
                         }
                         if (rgb) {
-                            val split = prism*edge*(.18f + .82f*abs(ux))*.82f
+                            val a = edge*(2.4f + 2.2f*edge)
+                            val split = prism*a*(.22f + .78f*abs(ux))*.94f/sqrt(1f+a*a)
                             splitX = ux*split
                             splitY = uy*split
                         }
@@ -186,7 +372,6 @@ private class Transmission {
                 vertex += 2
             }
         }
-        val canvas = drawContext.canvas.nativeCanvas
         val save = canvas.save()
         try {
             canvas.clipPath(path.asAndroidPath())
@@ -419,9 +604,10 @@ private fun GlassInk.switchRail(
                     val gy = ny / aspect
                     val gx = nx - slope*ny*gy
                     val inv = 1f / sqrt(maxOf(gx*gx + gy*gy, .000001f))
-                    val a = 3.8f * t*t*(3f - 2f*t)
+                    val edge = t*t*(3f - 2f*t)
+                    val a = edge*(2.4f + 2.2f*edge)
                     val k = sqrt(2.25f + 1.25f*a*a)
-                    val flow = .93f + .14f*frame[2] + .12f*gx*inv*frame[31]
+                    val flow = .94f + .16f*frame[2] + .18f*gx*inv*frame[31]
                     val ray = power * flow * inv * a*(k-1f)/(k+a*a)
                     x += .7f * (sx - gx*ray - x)
                     y += .7f * (sy - gy*ray - y)
@@ -519,7 +705,15 @@ private fun DrawScope.lens(
         val arc = Offset(if (side == 0) innerX else half - inset - diameter,
             -arcHeight*.5f - direction*(h-r))
         val arcSize = Size(diameter, arcHeight)
-        val angle = (if (side == 0) 197f else 12f) + 9f * gleam
+        val angle = (if (side == 0) 197f else 12f) + 16f * gleam
+        // At the shader's specular maximum the slope is near 1.6.
+        // Approximate its curved highlight with a second, softer arc.
+        val shoulder = .52f * minOf(if (nav) 12.5f else 8.5f, r*.6f) - inset
+        if (shoulder > 0f) {
+            drawArc(white, angle+6f, 35f+12f*lift, false,
+                arc+Offset(shoulder,shoulder), Size(diameter-2f*shoulder,arcHeight-2f*shoulder),
+                alpha = .23f + .26f*lift, style = ink.shoulderGlint)
+        }
         drawArc(white, angle, 42f + 14f*lift, false, arc, arcSize,
             alpha = .74f + .24f*lift, style = ink.glint)
     }

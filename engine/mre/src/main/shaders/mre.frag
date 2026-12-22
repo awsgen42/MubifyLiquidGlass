@@ -176,10 +176,12 @@ void main() {
     float inside = coverage(sd, aa);
     // Snell projection through a finite bevel, air to glass (n = 1.5).
     // tan(i - t) = (s - s/k) / (1 + s*s/k), s = tan(i).
-    float s = 3.8 * edge;
+    // A flatter inner shoulder transitions into a tighter outer radius.
+    // The slope is continuous at both limits of the bevel.
+    float s = edge * (2.4 + 2.2 * edge);
     float k = sqrt(2.25 + 1.25*s*s);
     float bend = s * (k - 1.0) / (k + s*s);
-    float flow = 0.93 + 0.14 * lift + 0.12 * normal.x * flex;
+    float flow = 0.94 + 0.16 * lift + 0.18 * normal.x * flex;
     vec2 ray = normal * (bend * pc.form.w * flow);
     vec2 projected = p + ray * (nav ? 6.2 : 3.5) * inside;
     // Preserve the clear bevel while building contrast under menu labels.
@@ -194,16 +196,18 @@ void main() {
         // The art sits behind the rail. Its greater depth produces a larger
         // displacement. A convergent central field magnifies the background,
         // easing out before the rim where the ray exits toward the shoulders.
-        float power = pc.form.w;
-        // Keep center magnification independent of the edge deflection.
-        float zoom = pc.form.x * (1.0 + pc.form.y) * (0.26 - 0.13 * edge);
-        vec2 point = p - local * zoom;
+        // Attenuate zoom with radial distance, not panel width. Displacement
+        // stays below zoom * focal even for a screen-wide header. The center
+        // stays fixed as the lens flexes and the mapping never folds.
+        float zoom = 0.31 * pc.form.x * (1.0 + pc.form.y);
+        float focal = 1.4 * radius;
+        vec2 point = p - local * (zoom * focal / (focal + length(local)));
         point += ray * (nav ? 19.0 : 12.5);
-        point.x -= flex * power * (1.4 + 1.8 * edge);
-        // Split only moving edges. The straight lips have much less
-        // dispersion than the rounded ends. Uniform artwork stays neutral.
-        float dispersion = pc.light.x * edge * (0.18 + 0.82 * abs(normal.x));
-        vec2 split = normal * (1.22 * dispersion * sign(pc.state.w));
+        // Dispersion follows the angle of incidence. Only moving facets
+        // sample additional channels, and uniform scenes remain neutral.
+        float incidence = s * inversesqrt(1.0 + s*s);
+        float dispersion = pc.light.x * incidence * (0.22 + 0.78 * abs(normal.x));
+        vec2 split = normal * (1.38 * dispersion * sign(pc.state.w));
         vec3 scene = transmitted(point, extent, split);
 
         // The raised lens opens a clear aperture through the translucent
@@ -246,13 +250,18 @@ void main() {
     float stripe = coverage(abs(sd + 2.6) - 0.74, aa + 0.45);
     c = over(c, shade, stripe * normal.y * normal.y * (0.065 + 0.027 * lift));
 
-    // Two opposing glints follow the surface normal and tilt in motion.
-    vec2 lightDir = normalize(vec2(-0.72 + 0.37 * flex, -0.82));
-    float spec = abs(dot(lightDir, normal));
+    // The shoulder reflection uses the tilted 3D normal, so the bright
+    // band follows the local slope rather than a fixed inset from the rim.
+    vec2 lightDir = normalize(vec2(-0.72 + 0.48 * flex, -0.82));
+    float alignment = abs(dot(lightDir, normal));
+    float spec = (0.53 + 0.848 * s * alignment) * (1.0 - grazing);
     spec *= spec; spec *= spec; spec *= spec; spec *= spec;
+    float tip = alignment * alignment;
+    tip *= tip; tip *= tip;
     float rim = coverage(abs(sd + 0.14) - 0.43, aa);
-    float reflection = clamp(0.47 + fresnel + 0.28 * spec - 0.17 * down, 0.0, 1.0);
+    float reflection = clamp(0.47 + fresnel + 0.28 * tip - 0.17 * down, 0.0, 1.0);
     c = over(c, white, rim * reflection * (dark ? 0.82 : 1.0));
-    float highlight = coverage(abs(sd + (1.18 + 0.35 * lift)) - 0.59, aa) * spec;
-    color = over(c, white, highlight * (0.63 + 0.29 * lift));
+    float highlight = coverage(abs(sd + (1.18 + 0.35 * lift)) - 0.59, aa) * tip;
+    c = over(c, white, highlight * (0.55 + 0.25 * lift));
+    color = over(c, white, inside * spec * (0.29 + 0.29 * lift));
 }

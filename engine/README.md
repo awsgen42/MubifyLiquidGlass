@@ -1,8 +1,50 @@
-# Mubify Render Engine · Phase 08
+# Mubify Render Engine · Phase 09
 
-**[Download MRE Lab 0.8.0 ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-08/engine/downloads/MRE-Phase08-APK.zip)** · [Checksums](downloads/SHA256SUMS) · [Phase 07](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-07/engine) · [Stable library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+**[Download MRE Lab 0.9.0 ZIP](https://raw.githubusercontent.com/awsgen42/MubifyLiquidGlass/mre-phase-09/engine/downloads/MRE-Phase09-APK.zip)** · [Checksums](downloads/SHA256SUMS) · [Phase 08](https://github.com/awsgen42/MubifyLiquidGlass/tree/mre-phase-08/engine) · [Stable library](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-By MubiLabs. Extract the ZIP and install **MRE-Lab-Phase08.apk** on Android 8 or later. This experimental build uses a different development certificate and the package `studio.mubilabs.mre.demo.phase08`. It installs alongside Phase 07 and keeps separate data. The stable v0.24 library and its Maven artifacts remain independent of this branch.
+By MubiLabs. Extract the ZIP and install **MRE-Lab-Phase09.apk** on Android 8 or later. The experimental demo is development-signed and uses `studio.mubilabs.mre.demo.phase09`, so you can keep Phase 08 installed. Stable v0.24 and the Maven branch are unchanged.
+
+## Live chat
+
+The app opens on a local conversation. Scroll **Blue hour** under the title, composer and navigation bar to watch the lines bend. Swipe the bottom lens to **Media**, bookmark an image and open **Saved**. Type a message and tap the arrow to append it locally. The sample retains up to 40 of your messages in the activity state. It has no messaging server or delivery service.
+
+<img width="260" src="previews/phase09-chat.png" alt="Conversation with a glass title, input and tab bar"> <img width="260" src="previews/phase09-glass.png" alt="Wallpaper flowing beneath the fixed glass controls"> <img width="260" src="previews/phase09-night.png" alt="Chat in dark mode">
+
+These are Compose screenshots from the software test host. The pulse button in the top right opens the live performance monitor, the active renderer for each control and the theme switch. Tap the sliders in the top left to open the lab. Try **Clear** and **Vivid**, toggle **Vulkan rendering** or enable **Reduce motion**. Tap **Live chat** or press Back to return with those settings.
+
+## Render changing Compose content
+
+[MreLiveBackdrop](mre/src/main/kotlin/studio/mubilabs/mre/LiveBackdrop.kt) gives a scrolling column and its fixed glass overlays the same coordinate system. Supply a new immutable revision for every visual edit, including changes that leave the layout size unchanged. The example assumes an immutable list of strings called `messages`.
+
+```kotlin
+val scroll = rememberScrollState()
+MreLiveBackdrop(
+    revision = messages,
+    scroll = scroll,
+    modifier = Modifier.fillMaxSize(),
+    background = Color(0xFFEBF2FC),
+    content = {
+        Spacer(Modifier.height(76.dp))
+        messages.forEach { BasicText(it, Modifier.padding(16.dp)) }
+    }
+) {
+    MreGlassPill(Modifier.align(Alignment.TopCenter).width(208.dp)) {
+        BasicText("Conversation")
+    }
+}
+```
+
+- The screen still draws native Compose text and images at full resolution. A second draw records the source column alone for refraction. Glass controls, the cursor and the monitor are excluded. See [ChatLab](mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/ChatLab.kt).
+- The cache covers at most two viewport heights, with a 2,048 px maximum texture edge and a target of 1.5 million pixels or less. Scrolling within that window only changes sampling coordinates. New content, a resized viewport or scrolling beyond that window triggers a new capture. The source bitmap stays immutable while the worker reads it.
+- Use software-drawable children inside a bounded host. Hardware-only bitmaps, separate surfaces, video and independently composited layers are outside this capture path. Capture runs on the UI thread. Use this column for short transcripts. Very long conversations require a virtualized list.
+- All Vulkan components on the worker reuse a compatible instance, logical device, queue, sampler, descriptor layout and graphics pipeline per swapchain format. Each surface keeps its own swapchain, staging buffers and texture. Coalescing limits the queue to one pending pose per surface, and duplicate poses are skipped. A slow driver can still delay neighboring surfaces.
+- The shader and Canvas use distance-dependent magnification, bevel refraction, highlights and directional color separation. Rapid changes in speed drive stretch and prism intensity. Software Canvas and accelerated Canvas on Android 10+ use a lens-local texture grid. Older accelerated Android versions use a bounded bitmap mesh that can look softer over tall content.
+
+## Read the performance monitor
+
+The pulse panel uses Android window frame timestamps. P95 is the 95th percentile of consecutive frame gaps. A **slow** frame exceeds the current refresh period in total duration. **Est. missed** counts gaps in refresh intervals between consecutive reports at the same refresh rate. It excludes gaps with lost callbacks. Reports lost by the listener are listed separately. The estimates describe window timing. Direct GPU execution and display scanout require separate measurements. An idle or unsupported window shows dashes.
+
+A 60 Hz screen has 16.67 ms per refresh, 90 Hz has 11.11 ms and 120 Hz has 8.33 ms. These are budgets. Real results depend on the device, thermal state, app activity and refresh policy. Use the matched comparison in the lab for repeated motion on each backend.
 
 ## Glass context menu
 
@@ -181,7 +223,7 @@ The host supplies the artwork, state and TabIcon composable. The renderer sample
 ## Implementation
 
 - [Motion](mre/src/main/cpp/mre.cpp) integrates the springs and a short-lived directional response. Reversals preserve the stretch while highlights change direction. Motion dispersion reaches zero at rest.
-- [Surface](mre/src/main/kotlin/studio/mubilabs/mre/VulkanSurface.kt) coalesces the latest bitmap reference and 96 bytes of frame parameters together. Each control owns a worker. Its Vulkan label requires a successful present and a texture update.
+- [Surface](mre/src/main/kotlin/studio/mubilabs/mre/VulkanSurface.kt) coalesces the latest bitmap reference and 96 bytes of frame parameters together. Vulkan surfaces share a serial render worker. Its Vulkan label requires a successful present and a texture update.
 - [Vulkan](mre/src/main/cpp/vulkan.cpp) reuses the sampled image and stages changed pixels into a fenced upload buffer. Each slot releases staging buffers of 4 MiB or larger after twelve idle reuses with a signalled fence. The sampled texture stays resident. The [fragment shader](mre/src/main/shaders/mre.frag) samples the actual art through a curved bevel, magnifies the center and separates red and blue samples during motion. Specular highlights follow the deformed normal.
 - [Canvas](mre/src/main/kotlin/studio/mubilabs/mre/Render.kt) approximates the optical projection with a clipped bitmap mesh. A failed Vulkan surface falls back independently. Android may accelerate Canvas on the GPU.
 - [Frame meter](mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/FpsPanel.kt) reads Android FrameMetrics on a worker, rejects stale reports and keeps separate per-control counters.
@@ -201,9 +243,11 @@ cd engine
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
 bash scripts/test-host.sh
 bash scripts/test-vulkan.sh
+# The following test also needs VK_EXT_headless_surface.
+bash scripts/test-shared-vulkan.sh
 ../gradlew :mre-demo:testDebugUnitTest -PmreTestLib="$PWD/build/host/libmre_phase02.so"
 ```
 
-The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders 66 frames and checks backdrop sampling, magnification, edge bending and motion dispersion on all six controls. Android swapchain behavior, driver performance and actual refresh rates require device testing.
+The existing native library filenames are retained. The host tests cover motion, JNI, the Compose fallback and frame statistics. The offscreen suite renders 69 frames and checks backdrop sampling, magnification, edge bending and motion dispersion on all six controls. The headless swapchain test checks resource sharing across two clients, lifetime, resize and recovery. Android swapchain behavior, driver performance and actual refresh rates require device testing.
 
 [MIT](../LICENSE) · MubiLabs

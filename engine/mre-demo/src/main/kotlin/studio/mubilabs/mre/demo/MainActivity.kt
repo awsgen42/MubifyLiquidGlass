@@ -105,6 +105,17 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
     val selected = trial?.tab ?: userTab
     val intensity = trial?.value ?: userIntensity
     val vulkan = trial?.vulkan ?: preferGpu
+    var chat by rememberSaveable { mutableStateOf(true) }
+    val chatState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    if (chat) {
+        CompositionLocalProvider(LocalMreOptics provides tuning) {
+            chatState.SaveableStateProvider("conversation") {
+                ChatLab(dark,reduced,preferGpu, { chat=false }, theme)
+            }
+        }
+        return
+    }
+    BackHandler(enabled=!running) { chat = true }
     val page = if (dark) Color(0xFF090F1B) else Color(0xFFF3F6FB)
     val surface = if (dark) Color(0xFF171F30) else Color.White
     val ink = if (dark) Color(0xFFF4F7FF) else textDay
@@ -162,9 +173,10 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         Image(painterResource(R.drawable.mre_mark),null,Modifier.requiredSize(55.dp))
                     }
                     Spacer(Modifier.width(11.dp))
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).clickable { chat = true }
+                        .semantics { contentDescription = "Open live chat" }) {
                         Label("MRE Lab",ink,19,FontWeight.Bold, spacing=-.5f)
-                        Label("By MubiLabs",muted,12,FontWeight.Medium)
+                        Label("‹  Live chat",accent,13,FontWeight.Medium)
                     }
                     RoundAction("reset","Reset controls",dark,reduced,tuning) {
                         tuning=MreOptics()
@@ -186,7 +198,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(accent,CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Label("PHASE 08",accent,11,FontWeight.Bold,spacing=1.6f)
+                    Label("PHASE 09",accent,11,FontWeight.Bold,spacing=1.6f)
                 }
                 Label(if(buttons) "Glass actions" else "Glass in motion",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
                 Spacer(Modifier.height(14.dp))
