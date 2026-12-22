@@ -9,13 +9,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+
+// Only a recent flick near the midpoint can change the landing side.
+// Velocity is in logical track lengths per second, including RTL mirroring.
+private fun switchLanding(preview: Float, speed: Float, checked: Boolean): Boolean {
+    val lead = if (speed.isFinite() && abs(speed) >= 3.5f)
+        (speed * .035f).coerceIn(-.17f, .17f) else 0f
+    val projected = preview + lead
+    return if (projected == .5f) checked else projected > .5f
+}
 
 /**
  * A controlled glass switch. A drag previews the position locally. Only a
@@ -46,8 +57,12 @@ fun MreSwitch(
     }
     val drag = if (!enabled) Modifier else Modifier.pointerInput(scene, checked, rtl) {
         val travel = 28.dp.toPx() * (if (rtl) -1f else 1f)
+        val tracker = VelocityTracker()
         awaitEachGesture {
             val down = awaitFirstDown()
+            tracker.resetTracking()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            var lastMotion = down.uptimeMillis
             scene.input(value, HOLD)
             var claimed = false
             var released = false
@@ -55,7 +70,9 @@ fun MreSwitch(
                 while (true) {
                     val event = awaitPointerEvent()
                     val p = event.changes.firstOrNull { it.id == down.id } ?: break
-                    if (p.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+                    if (owner != value || p.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+                    if (p.position.x != p.previousPosition.x) lastMotion = p.uptimeMillis
+                    tracker.addPosition(p.uptimeMillis, p.position)
                     val delta = p.position - down.position
                     if (!claimed) {
                         val slop = viewConfiguration.touchSlop
@@ -64,7 +81,9 @@ fun MreSwitch(
                     }
                     val preview = (value + delta.x / travel).coerceIn(0f, 1f)
                     if (!p.pressed) {
-                        val next = if (claimed) preview >= .5f else !checked
+                        val speed = if (claimed && p.uptimeMillis - lastMotion < 64L)
+                            tracker.calculateVelocity().x / travel else 0f
+                        val next = if (claimed) switchLanding(preview, speed, checked) else !checked
                         p.consume()
                         released = true
                         scene.input(if (next) 1f else 0f, if (claimed) RELEASE else TAP)
@@ -77,6 +96,9 @@ fun MreSwitch(
                     if (claimed) {
                         p.consume()
                         scene.input(preview, HOLD)
+                    } else {
+                        // The scroll parent may take this event after our Main pass.
+                        if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) break
                     }
                 }
             } finally {
@@ -88,17 +110,18 @@ fun MreSwitch(
         modifier.heightIn(min = 56.dp).then(drag).semantics(mergeDescendants = true) {
             role = Role.Switch
             toggleableState = ToggleableState(checked)
-            if (leadingContent == null) contentDescription = label
+            contentDescription = label
             if (enabled) onClick { change(!checked); true } else disabled()
         }.onKeyEvent { event ->
-            if (!enabled || event.type != KeyEventType.KeyUp) return@onKeyEvent false
+            if (!enabled) return@onKeyEvent false
             val next = when (event.key) {
                 Key.Spacebar, Key.Enter, Key.DirectionCenter -> !checked
                 Key.DirectionLeft -> rtl
                 Key.DirectionRight -> !rtl
                 else -> return@onKeyEvent false
             }
-            if (next != checked) change(next)
+            // Claim the down event before focus traversal. Commit only once on release.
+            if (event.type == KeyEventType.KeyUp && next != checked) change(next)
             true
         }.focusable(enabled).alpha(if (enabled) 1f else .58f),
         verticalAlignment = Alignment.CenterVertically,

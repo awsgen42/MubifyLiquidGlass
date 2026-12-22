@@ -1,8 +1,8 @@
-# MubifyLiquidGlass V2 · Phase 03
+# MubifyLiquidGlass V2 · Phase 04
 
-**[LiquidLens and TabBar demo](engine/)** · [Compose API](engine/mre/src/main/kotlin/studio/mubilabs/mre/Controls.kt) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
+**[Glass controls demo and build guide](engine/)** · [Segmented control](engine/mre/src/main/kotlin/studio/mubilabs/mre/MreSegmentedControl.kt) · [Stepper](engine/mre/src/main/kotlin/studio/mubilabs/mre/MreStepper.kt) · [Stable v0.24](https://github.com/awsgen42/MubifyLiquidGlass/tree/main)
 
-Open **Patterns** in **MRE V2 Lab 03**, choose two to five destinations and drag across the icons. Pull beyond Home or the last tab to compress the lens. Switch on Grid to see how the glass bends the lines. The instructions below cover the separate stable library.
+Open **Controls** in **MRE V2 Lab 04**. Pick a time of day, zoom in on the lake, add or remove ridges and switch on the grid. **Patterns** still offers two to five navigation tabs. The instructions below cover the separate stable library.
 
 ---
 

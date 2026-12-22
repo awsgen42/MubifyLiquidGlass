@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -34,12 +35,13 @@ private fun landing(position: Float, velocity: Float, last: Float): Float {
 
 /** A vertical scroll cancels the tentative hold before the gesture is claimed. */
 @Composable
-private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boolean, change: (Float) -> Unit): Modifier {
+internal fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boolean, steps: Int = 0, onStop: ((Float) -> Unit)? = null, change: (Float) -> Unit): Modifier {
     if (!enabled) return this
     val value by rememberUpdatedState(current)
     val update by rememberUpdatedState(change)
+    val stop by rememberUpdatedState(onStop)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    return pointerInput(scene, rtl) {
+    return pointerInput(scene, rtl, steps) {
         val nav = kind == NAV
         val slots = scene.tabCount.toFloat()
         val last = slots - 1f
@@ -52,6 +54,7 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boo
             var lastMotion = down.uptimeMillis
             val travel = (size.width - 2f * padding).coerceAtLeast(1f)
             val initial = value
+            var emitted = initial
             fun relative(x: Float) = ((if (rtl) size.width - x else x) - padding) / travel
             val start = relative(down.position.x)
             val pressed = if (nav) (start * slots - .5f).coerceIn(0f, last).roundToInt().toFloat() else initial
@@ -63,7 +66,7 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boo
                 else -> 0f
             }
             fun position(x: Float) = if (nav) (relative(x) * slots - .5f + bias).coerceIn(-1f, slots)
-                else (relative(x) + bias).coerceIn(0f, 1f)
+                else snapSlider(relative(x) + bias, steps)
             scene.input(pressed, HOLD)
             var dragging = false
             var committed = false
@@ -89,11 +92,12 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boo
                             nav && dragging -> landing(position(p.position.x), velocity, last)
                             nav -> pressed
                             dragging -> position(p.position.x)
-                            else -> relative(p.position.x).coerceIn(0f, 1f)
+                            else -> snapSlider(relative(p.position.x), steps)
                         }
                         p.consume()
                         scene.input(end, if (dragging) RELEASE else TAP, velocity)
-                        update(end)
+                        if (nav || emitted != end) update(end)
+                        stop?.invoke(end)
                         committed = true
                         break
                     }
@@ -101,7 +105,10 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boo
                         p.consume()
                         val target = position(p.position.x)
                         scene.input(target, HOLD)
-                        if (!nav) update(target)
+                        if (!nav && target != emitted) {
+                            emitted = target
+                            update(target)
+                        }
                     } else if (nav) {
                         // An ancestor may have claimed this move in the main pass.
                         val finalPass = awaitPointerEvent(PointerEventPass.Final)
@@ -111,7 +118,7 @@ private fun Modifier.track(scene: Scene, kind: Int, current: Float, enabled: Boo
             } finally {
                 if (!committed) {
                     scene.input(if (nav) value else initial, CANCEL)
-                    if (dragging && !nav) update(initial)
+                    if (!nav && emitted != initial) update(initial)
                 }
             }
         }
@@ -183,27 +190,60 @@ fun MreSlider(
     preferVulkan: Boolean = true, onRenderer: (MreRenderer) -> Unit = {}, enabled: Boolean = true,
     onFrame: ((MreRenderer) -> Unit)? = null
 ) {
-    require(value in 0f..1f)
-    val scene = rememberScene(SLIDER, value, reducedMotion, onFrame)
+    MreSlider(value, onValueChange, label, 0, modifier, dark, reducedMotion, preferVulkan,
+        onRenderer, enabled, onFrame)
+}
+
+private fun snapSlider(value: Float, steps: Int): Float {
+    val clamped = value.coerceIn(0f, 1f)
+    if (steps == 0) return clamped
+    val intervals = steps + 1
+    return (clamped * intervals).roundToInt().toFloat() / intervals
+}
+
+/** [steps] counts interior stops. Zero keeps continuous input. The endpoints are always 0 and 1. */
+@Composable
+fun MreSlider(
+    value: Float, onValueChange: (Float) -> Unit, label: String, steps: Int,
+    modifier: Modifier = Modifier, dark: Boolean = false, reducedMotion: Boolean = false,
+    preferVulkan: Boolean = true, onRenderer: (MreRenderer) -> Unit = {}, enabled: Boolean = true,
+    onFrame: ((MreRenderer) -> Unit)? = null
+) {
+    require(value in 0f..1f && steps in 0..10000)
+    val current = snapSlider(value, steps)
+    val scene = rememberScene(SLIDER, current, reducedMotion, onFrame)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    // Keep the owner's value authoritative after a declined tap or drag.
+    var requested by remember(scene) { mutableStateOf<Float?>(null) }
+    if (requested != null) SideEffect {
+        if (!scene.held && requested != current) scene.input(current, CANCEL)
+        requested = null
+    }
     fun change(next: Float): Boolean {
         if (!enabled || !next.isFinite()) return false
-        val v = next.coerceIn(0f, 1f)
-        if (v == value) return false
+        val v = snapSlider(next, steps)
+        if (v == current) return false
         scene.input(v, TAP)
+        requested = v
         onValueChange(v)
         return true
     }
-    Box(modifier.fillMaxWidth().height(72.dp).track(scene, SLIDER, value, enabled, onValueChange)
+    Box(modifier.fillMaxWidth().height(72.dp).alpha(if (enabled) 1f else .52f)
+        .track(scene, SLIDER, current, enabled, steps, { requested = it }, onValueChange)
         .semantics {
             contentDescription = label
-            progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
+            progressBarRangeInfo = ProgressBarRangeInfo(current, 0f..1f, steps)
             if (enabled) setProgress { change(it) } else disabled()
         }.onKeyEvent {
-            val step = if (rtl) -.05f else .05f
+            val step = if (steps == 0) .05f else 1f / (steps + 1)
+            val dx = if (rtl) -step else step
             if (it.type != KeyEventType.KeyDown) false else when (it.key) {
-                Key.DirectionLeft -> change(value - step)
-                Key.DirectionRight -> change(value + step)
+                Key.DirectionLeft -> change(current - dx)
+                Key.DirectionRight -> change(current + dx)
+                Key.DirectionUp -> change(current + step)
+                Key.DirectionDown -> change(current - step)
+                Key.MoveHome -> change(0f)
+                Key.MoveEnd -> change(1f)
                 else -> false
             }
         }.focusable(enabled)) {

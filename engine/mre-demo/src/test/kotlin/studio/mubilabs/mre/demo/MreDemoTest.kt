@@ -38,6 +38,92 @@ class MreDemoTest {
         hasText(label) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
     )
 
+    @Test fun controlsEditTheSceneAndResetTogether() = with(ui) {
+        tab("Controls").assertIsSelected()
+        tab("Dawn").assertIsSelected()
+        val zoom = onNodeWithContentDescription("Scene zoom")
+        fun progress() = zoom.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(9,progress().steps)
+        val y = tab("Day").fetchSemanticsNode().boundsInWindow.center.y
+        val dawn = capture("phase04-dawn", y)
+        tab("Day").performTouchInput { click(center) }.assertIsSelected()
+        assertTrue(!dawn.contentEquals(capture("phase04-day",y)))
+        tab("Dusk").performClick().assertIsSelected()
+        onNodeWithContentDescription("Increase Ridges").performTouchInput { click(center) }
+        val count = onNodeWithContentDescription("Ridges")
+        assertEquals("5",count.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        zoom.performSemanticsAction(SemanticsActions.SetProgress) { it(.68f) }
+        assertEquals(.7f,progress().current,.001f)
+        onNodeWithText("Guide grid").performClick().assertIsOn()
+        onNodeWithContentDescription("Switch to dark theme").performClick()
+        capture("phase04-dusk",y)
+        tab("Patterns").performClick()
+        tab("Controls").performClick()
+        tab("Dusk").assertIsSelected()
+        onNodeWithContentDescription("Reset controls").performClick()
+        tab("Dawn").assertIsSelected()
+        assertEquals(.3f,progress().current,.001f)
+        assertEquals("4",count.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        onNodeWithText("Guide grid").assertIsOff()
+        Unit
+    }
+
+    @Test fun stepperClampsAndDisablesTheCorrectEnd() = with(ui) {
+        val plus = onNodeWithContentDescription("Increase Ridges")
+        val minus = onNodeWithContentDescription("Decrease Ridges")
+        val count = onNodeWithContentDescription("Ridges")
+        repeat(3) { plus.performClick() }
+        plus.assertIsNotEnabled()
+        assertEquals("7",count.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        repeat(6) { minus.performClick() }
+        minus.assertIsNotEnabled()
+        plus.assertIsEnabled()
+        assertEquals("1",count.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+    }
+
+    @Test fun stepperHoldRepeatsWithoutAnExtraTapOnRelease() = with(ui) {
+        val plus = onNodeWithContentDescription("Increase Ridges")
+        val count = onNodeWithContentDescription("Ridges")
+        fun current() = count.fetchSemanticsNode().config[SemanticsProperties.StateDescription].toInt()
+        onNodeWithContentDescription("Decrease Ridges").performClick()
+        mainClock.autoAdvance = false
+        try {
+            plus.performTouchInput { down(center) }
+            mainClock.advanceTimeBy(680)
+            val held = current()
+            assertTrue("Hold did not repeat", held >= 5)
+            plus.performTouchInput { up() }
+            mainClock.advanceTimeBy(400)
+            assertEquals(held,current())
+        } finally {
+            mainClock.autoAdvance = true
+        }
+    }
+
+    @Test fun segmentsPreviewCancelAndCommitWithOneGesture() = with(ui) {
+        val first = tab("Dawn")
+        val end = tab("Dusk")
+        val delta = end.fetchSemanticsNode().boundsInRoot.center -
+            first.fetchSemanticsNode().boundsInRoot.center
+        first.performTouchInput { down(center); moveBy(delta); cancel() }
+        first.assertIsSelected()
+        first.performTouchInput { swipe(center,center+delta,300) }
+        end.assertIsSelected()
+        first.assertIsNotSelected()
+        Unit
+    }
+
+    @Test fun discreteSliderRollsBackAndSnapsToTenth() = with(ui) {
+        val zoom = onNodeWithContentDescription("Scene zoom")
+        fun current() = zoom.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].current
+        zoom.performTouchInput { down(center); moveBy(Offset(100f,0f)); cancel() }
+        assertEquals(.3f,current(),.001f)
+        zoom.performTouchInput { click(center) }
+        assertEquals(.5f,current(),.001f)
+        zoom.performSemanticsAction(SemanticsActions.SetProgress) { it(.99f) }
+        assertEquals(1f,current(),.001f)
+    }
+
     @Test fun buttonsChangeOneScenePerTapAndKeepIndividualFavorites() = with(ui) {
         tab("Buttons").performClick()
         tab("Buttons").assertIsSelected()
@@ -388,7 +474,7 @@ class MreDemoTest {
     }
 
     @Test fun changingCountsRetainsValidSelectionAndClampsRemovedDestinations() = with(ui) {
-        tab("Patterns").assertIsSelected()
+        tab("Patterns").performClick().assertIsSelected()
         onNodeWithContentDescription("3 tabs").assertIsSelected()
         onNodeWithContentDescription("5 tabs").performClick().assertIsSelected()
         tab("Search").assertIsSelected()

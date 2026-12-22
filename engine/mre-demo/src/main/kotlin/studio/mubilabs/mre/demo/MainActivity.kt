@@ -84,7 +84,12 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
     var switchBackend by remember { mutableStateOf(MreRenderer.Starting) }
     var grid by rememberSaveable { mutableStateOf(false) }
     var chosen by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var mode by remember { mutableIntStateOf(2) }
+    var mode by remember { mutableIntStateOf(4) }
+    val studio = mode == 4
+    var sky by rememberSaveable { mutableIntStateOf(0) }
+    var zoom by rememberSaveable { mutableFloatStateOf(.3f) }
+    var ridges by rememberSaveable { mutableIntStateOf(4) }
+    var guide by rememberSaveable { mutableStateOf(false) }
     val buttons = mode == 3
     var cardIndex by rememberSaveable { mutableIntStateOf(0) }
     var favorites by rememberSaveable { mutableIntStateOf(0) }
@@ -151,7 +156,11 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         reduced=false
                         preferGpu=true
                         grid=false
-                        mode=2
+                        sky=0
+                        zoom=.3f
+                        ridges=4
+                        guide=false
+                        if (mode == 1) mode=4
                         cardIndex=0
                         playing=false
                         chosen=null
@@ -164,9 +173,9 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Row(verticalAlignment=Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).background(accent,CircleShape))
                     Spacer(Modifier.width(7.dp))
-                    Label("V2 · PHASE 03",accent,11,FontWeight.Bold,spacing=1.6f)
+                    Label("V2 · PHASE 04",accent,11,FontWeight.Bold,spacing=1.6f)
                 }
-                Label(if(buttons) "Glass buttons" else "LiquidLens",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
+                Label(if(studio) "Glass controls" else if(buttons) "Glass buttons" else "LiquidLens",ink,32,FontWeight.Bold,Modifier.padding(top=2.dp),-1.2f)
                 Spacer(Modifier.height(14.dp))
             }
             if (!running) {
@@ -178,7 +187,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                         chosen = null
                     }
                 }
-                if (!buttons) {
+                if (!buttons && !studio) {
                     TabCountPicker(tabCount, dark) { count ->
                         userTab = userTab.coerceAtMost(count - 1)
                         tabCount = count
@@ -188,7 +197,10 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
             }
             CompositionLocalProvider(LocalMreOptics provides tuning) {
-                if (buttons) {
+                if (studio) {
+                    ControlStudio(sky, { sky=it }, zoom, { zoom=it },
+                        ridges, { ridges=it }, guide, { guide=it }, dark, reduced, vulkan)
+                } else if (buttons) {
                     Actions(cardIndex,favorites,
                         { cardIndex = (cardIndex + 1) % titles.size },
                         { favorites = favorites xor (1 shl cardIndex) },
@@ -248,7 +260,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 }
             }
             if (!running) {
-                if (mode == 2) Spacer(Modifier.height(12.dp))
+                if (mode == 2 || studio) Spacer(Modifier.height(12.dp))
                 OpticsPanel(tuning,dark,reduced) { tuning=it }
                 Spacer(Modifier.height(12.dp))
             }
@@ -269,12 +281,12 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                             preferVulkan=false) {
                             Label(it,ink,15,FontWeight.Medium)
                         }
-                        Row(Modifier.fillMaxWidth().padding(end=12.dp,top=2.dp)) {
+                        if (!studio) Row(Modifier.fillMaxWidth().padding(end=12.dp,top=2.dp)) {
                             Backend(if (buttons) "Button" else "Navbar",navBackend,muted,accent,Modifier.weight(1f))
                             Backend(if (buttons) "Icon" else "Slider",sliderBackend,muted,accent,Modifier.weight(1f))
                             if (!buttons) Backend("Switch",switchBackend,muted,accent,Modifier.weight(1f))
                         }
-                        if (vulkan && trialBackend(navBackend,sliderBackend,switchBackend,buttons) == MreRenderer.Fallback) {
+                        if (!studio && vulkan && trialBackend(navBackend,sliderBackend,switchBackend,buttons) == MreRenderer.Fallback) {
                             Label("Vulkan unavailable. Canvas is handling the affected controls.",muted,12,
                                 modifier=Modifier.padding(end=12.dp,top=10.dp))
                         }
@@ -282,7 +294,7 @@ private fun Lab(dark: Boolean, theme: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(12.dp))
-            key(mode, tabCount) {
+            if (!studio) key(mode, tabCount) {
                 FpsPanel(dark, vulkan, navBackend, sliderBackend, switchBackend, reduced,
                     counters, buttons) { trial = it }
             }

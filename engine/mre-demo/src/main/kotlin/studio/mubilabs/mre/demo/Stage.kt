@@ -28,13 +28,13 @@ internal fun Modes(current: Int, dark: Boolean, onSelect: (Int) -> Unit) {
     val ink = if (dark) Color(0xFFE0EDFE) else Color(0xFF30415D)
     val accent = if (dark) Color(0xFF92C9FF) else Color(0xFF095DD2)
     Row(Modifier.fillMaxWidth().selectableGroup().background(rail,CircleShape).padding(4.dp)) {
-        listOf(2 to "Patterns", 0 to "Journal", 1 to "Photo", 3 to "Buttons").forEach { (index, label) ->
+        listOf(4 to "Controls", 2 to "Patterns", 0 to "Journal", 1 to "Photo", 3 to "Buttons").forEach { (index, label) ->
             val selected = current == index
             Box(Modifier.weight(1f).height(40.dp).clip(CircleShape)
                 .background(if (selected) button else Color.Transparent)
                 .selectable(selected,role=Role.Tab) { onSelect(index) },
                 contentAlignment=Alignment.Center) {
-                Label(label, if (selected) accent else ink,13,
+                Label(label, if (selected) accent else ink,12,
                     if (selected) FontWeight.Bold else FontWeight.Medium)
             }
         }

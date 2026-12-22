@@ -1,6 +1,34 @@
-# Mubify Render Engine V2 · Phase 03
+# Mubify Render Engine V2 · Phase 04
 
-MRE V2 Lab 03 by MubiLabs is a development build for Android 8 and later. Its application ID is `studio.mubilabs.mre.demo.v2phase03`. You can install it alongside V2 Phase 02. The older APK in the downloads directory belongs to Phase 07 of the previous series.
+MRE V2 Lab 04 by MubiLabs is a development build for Android 8 and later. Its application ID is `studio.mubilabs.mre.demo.v2phase04`. It installs alongside V2 Phase 03. The older APK in the downloads directory belongs to Phase 07 of the previous series.
+
+## Glass controls
+
+In **Controls**, switch between **Dawn**, **Day** and **Dusk**. The segment lens previews a drag. Release to commit a choice or cancel to keep the previous time. Drag **Zoom** to crop the landscape. Tap or hold the **Ridges** buttons to change the layer count from 1 to 7. Enable **Guide grid** to inspect the optical displacement at the edge of the selected segment. Reset restores the initial values.
+
+The [scene](mre-demo/src/main/kotlin/studio/mubilabs/mre/demo/ControlStudio.kt) draws its own bitmap. A time, layer or grid change replaces the image. Zoom only updates the viewport. The glass surfaces use the existing MRE navigation, button, slider and switch renderers. Use **Patterns** or **Buttons** for the renderer comparison. Its figures apply to those demos only.
+
+| Compose control | Input and behavior |
+| --- | --- |
+| [MreSegmentedControl](mre/src/main/kotlin/studio/mubilabs/mre/MreSegmentedControl.kt) | Two to five short labels, selected index and selection callback. Allow 48 dp per option plus 10 dp for the rail. Supports directional keys and mirrored drag. |
+| [MreSlider](mre/src/main/kotlin/studio/mubilabs/mre/Controls.kt) | Normalized value from 0 to 1. The continuous API remains available. The overload with `steps = 9` has nine intermediate stops plus both endpoints. Keyboard and accessibility changes use the same stops. |
+| [MreStepper](mre/src/main/kotlin/studio/mubilabs/mre/MreStepper.kt) | Integer value, inclusive range and positive step. Hold either button past the system long-press delay for repeats at 120 ms intervals. Arrow keys work when a button has focus. |
+| [MreSwitch](mre/src/main/kotlin/studio/mubilabs/mre/MreSwitch.kt) | Toggle by tapping or sliding. Near the midpoint a recent flick can influence the landing by up to 17% of the track. A cancelled drag makes no request. |
+
+```kotlin
+var time by rememberSaveable { mutableIntStateOf(0) }
+var layers by rememberSaveable { mutableIntStateOf(4) }
+var zoom by rememberSaveable { mutableFloatStateOf(.3f) }
+var grid by rememberSaveable { mutableStateOf(false) }
+Column {
+    MreSegmentedControl(listOf("Dawn", "Day", "Dusk"), time, { time = it })
+    MreSlider(zoom, { zoom = it }, "Scene zoom", steps = 9)
+    MreStepper(layers, { layers = it }, "Ridges", range = 1..7)
+    MreSwitch(grid, { grid = it }, "Guide grid")
+}
+```
+
+Wrap the content in `MreBackdrop` to refract a shared image. The host owns the selected values. Provide dark mode, reduced motion and backend preferences using the same parameters as the other controls.
 
 ## LiquidLens navigation
 
@@ -54,7 +82,7 @@ In **Journal** or **Photo**, drag **Auto pan** to the right. Swipe the image to 
 
 Robolectric captures using the Canvas fallback. Device results depend on the selected backend.
 
-[MreSwitch](mre/src/main/kotlin/studio/mubilabs/mre/MreSwitch.kt) accepts a Boolean state. A drag previews intermediate positions. Releasing past halfway snaps the thumb to the other side. A tap toggles once, a cancelled gesture returns to the previous value, and vertical swipes can scroll the parent. It supports right-to-left layouts, switch accessibility actions, Space, Enter and directional keys.
+[MreSwitch](mre/src/main/kotlin/studio/mubilabs/mre/MreSwitch.kt) accepts a Boolean state. A drag previews intermediate positions. The midpoint and recent horizontal velocity determine the destination. A tap toggles once, a cancelled gesture returns to the previous value, and vertical swipes can scroll the parent. It supports right-to-left layouts, switch accessibility actions, Space, Enter and directional keys.
 
 ```kotlin
 var autoPan by rememberSaveable { mutableStateOf(false) }
